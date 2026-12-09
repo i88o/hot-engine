@@ -1,0 +1,14 @@
+
+[package]
+name = "hot-engine-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+hot-engine-api = { path = "../hot-engine-api" }
+tokio = { version = "1.54.1", features = [
+    "sync",
+    "rt",
+    "macros",
+] }

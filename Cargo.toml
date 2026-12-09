@@ -1,0 +1,15 @@
+
+[workspace]
+resolver = "2"
+
+members = [
+    "crates/hot-engine",
+    "crates/hot-engine-api",
+    "crates/hot-engine-core",
+    "crates/hot-engine-runtime",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
