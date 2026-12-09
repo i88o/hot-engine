@@ -1,6 +1,3 @@
 mod handle;
 
-pub use handle::{
-    WorkerExitHandle,
-    WorkerHandle,
-};
+pub use handle::{WorkerExitHandle, WorkerHandle};

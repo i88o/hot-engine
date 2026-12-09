@@ -1,4 +1,3 @@
-
 use std::path::PathBuf;
 use std::sync::{
     Arc,
@@ -6,12 +5,7 @@ use std::sync::{
 };
 
 use hot_engine_core::{
-    Generation,
-    PluginConfig,
-    PluginRuntime,
-    PluginWorker,
-    RuntimeError,
-    WorkerHandle,
+    Generation, PluginConfig, PluginRuntime, PluginWorker, RuntimeError, WorkerHandle,
 };
 
 // --------------------------------------------------
@@ -27,10 +21,7 @@ struct MockWorker {
 }
 
 impl PluginRuntime for MockRuntime {
-    fn create_worker(
-        &self,
-        _config: &PluginConfig,
-    ) -> Result<Box<dyn PluginWorker>, RuntimeError> {
+    fn create_worker(&self, _config: &PluginConfig) -> Result<Box<dyn PluginWorker>, RuntimeError> {
         Ok(Box::new(MockWorker {
             dropped: self.dropped.clone(),
         }))
@@ -38,11 +29,7 @@ impl PluginRuntime for MockRuntime {
 }
 
 impl PluginWorker for MockWorker {
-    fn call(
-        &mut self,
-        _function: &str,
-        input: &[u8],
-    ) -> Result<Vec<u8>, RuntimeError> {
+    fn call(&mut self, _function: &str, input: &[u8]) -> Result<Vec<u8>, RuntimeError> {
         Ok(input.to_vec())
     }
 }
@@ -71,20 +58,13 @@ async fn test_generation_drop_releases_worker() {
     };
 
     // 1. 创建 Worker。
-    let worker = WorkerHandle::spawn(
-        runtime,
-        config,
-    )
-    .await
-    .unwrap();
+    let worker = WorkerHandle::spawn(runtime, config).await.unwrap();
 
     // 2. 提前取得退出观察句柄。
     let exit_handle = worker.exit_handle();
 
     // 3. 将 Worker 移交给 Generation。
-    let generation = Arc::new(
-        Generation::new("generation-test", worker),
-    );
+    let generation = Arc::new(Generation::new("generation-test", worker));
 
     // 4. 创建额外引用，模拟正在执行的旧请求。
     let request_generation = generation.clone();

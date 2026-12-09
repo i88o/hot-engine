@@ -1,4 +1,3 @@
-
 use std::sync::atomic::{AtomicU8, Ordering};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,33 +31,20 @@ impl AtomicGenerationState {
     }
 
     pub fn load(&self) -> GenerationState {
-        GenerationState::from_u8(
-            self.state.load(Ordering::Acquire),
-        )
+        GenerationState::from_u8(self.state.load(Ordering::Acquire))
     }
 
     pub fn activate(&self) -> Result<(), GenerationState> {
-        self.transition(
-            GenerationState::Created,
-            GenerationState::Active,
-        )
+        self.transition(GenerationState::Created, GenerationState::Active)
     }
 
     pub fn retire(&self) -> Result<(), GenerationState> {
-        self.transition(
-            GenerationState::Active,
-            GenerationState::Retired,
-        )
+        self.transition(GenerationState::Active, GenerationState::Retired)
     }
 
     /// 仅用于 Manager 在切换失败时回滚候选 Generation。
-    pub fn rollback_activation(
-        &self,
-    ) -> Result<(), GenerationState> {
-        self.transition(
-            GenerationState::Active,
-            GenerationState::Created,
-        )
+    pub fn rollback_activation(&self) -> Result<(), GenerationState> {
+        self.transition(GenerationState::Active, GenerationState::Created)
     }
 
     fn transition(
@@ -67,12 +53,7 @@ impl AtomicGenerationState {
         to: GenerationState,
     ) -> Result<(), GenerationState> {
         self.state
-            .compare_exchange(
-                from as u8,
-                to as u8,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            )
+            .compare_exchange(from as u8, to as u8, Ordering::AcqRel, Ordering::Acquire)
             .map(|_| ())
             .map_err(GenerationState::from_u8)
     }

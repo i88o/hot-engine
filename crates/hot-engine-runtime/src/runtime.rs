@@ -1,11 +1,6 @@
 use extism::{Manifest, Plugin, Wasm};
 
-use hot_engine_core::{
-    PluginConfig,
-    PluginRuntime,
-    PluginWorker,
-    RuntimeError,
-};
+use hot_engine_core::{PluginConfig, PluginRuntime, PluginWorker, RuntimeError};
 
 use crate::worker::ExtismPluginWorker;
 
@@ -25,10 +20,7 @@ impl Default for ExtismPluginRuntime {
 }
 
 impl PluginRuntime for ExtismPluginRuntime {
-    fn create_worker(
-        &self,
-        config: &PluginConfig,
-    ) -> Result<Box<dyn PluginWorker>, RuntimeError> {
+    fn create_worker(&self, config: &PluginConfig) -> Result<Box<dyn PluginWorker>, RuntimeError> {
         // 加载本地 Wasm 文件。
         let wasm = Wasm::file(&config.wasm_path);
 
@@ -37,21 +29,13 @@ impl PluginRuntime for ExtismPluginRuntime {
 
         // 创建 Extism Plugin。
         // 当前 MVP 不启用 WASI。
-        let plugin = Plugin::new(
-            &manifest,
-            [],
-            false,
-        )
-        .map_err(|error| {
+        let plugin = Plugin::new(&manifest, [], false).map_err(|error| {
             RuntimeError::new(format!(
                 "failed to load Extism plugin '{}': {}",
-                config.name,
-                error
+                config.name, error
             ))
         })?;
 
-        Ok(Box::new(
-            ExtismPluginWorker::new(plugin),
-        ))
+        Ok(Box::new(ExtismPluginWorker::new(plugin)))
     }
 }

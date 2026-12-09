@@ -1,4 +1,3 @@
-
 use tokio::sync::{Mutex, RwLock};
 
 use super::{GenerationState, SharedGeneration};
@@ -68,9 +67,7 @@ impl GenerationManager {
                 //
                 // 在单 Manager 管理约束下，
                 // 此回滚应当能够成功。
-                if let Err(rollback_state) =
-                    generation.rollback_activation()
-                {
+                if let Err(rollback_state) = generation.rollback_activation() {
                     return Err(rollback_state);
                 }
 
@@ -85,9 +82,7 @@ impl GenerationManager {
     }
 
     /// 移除当前 Generation，并将其标记为 Retired。
-    pub async fn clear(
-        &self,
-    ) -> Option<SharedGeneration> {
+    pub async fn clear(&self) -> Option<SharedGeneration> {
         let _update_guard = self.update_lock.lock().await;
 
         let mut current = self.current.write().await;

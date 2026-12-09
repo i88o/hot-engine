@@ -1,14 +1,4 @@
-use std::path::PathBuf;
-
-/// 插件加载配置
-#[derive(Debug, Clone)]
-pub struct PluginConfig {
-    /// 插件名称
-    pub name: String,
-
-    /// Wasm 文件路径
-    pub wasm_path: PathBuf,
-}
+pub use hot_engine_api::PluginConfig;
 
 /// Runtime 错误
 #[derive(Debug)]

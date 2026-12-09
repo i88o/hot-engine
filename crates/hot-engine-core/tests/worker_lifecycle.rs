@@ -4,13 +4,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use hot_engine_core::{
-    PluginConfig,
-    PluginRuntime,
-    PluginWorker,
-    RuntimeError,
-    WorkerHandle,
-};
+use hot_engine_core::{PluginConfig, PluginRuntime, PluginWorker, RuntimeError, WorkerHandle};
 
 // --------------------------------------------------
 // Mock Runtime
@@ -25,10 +19,7 @@ struct MockWorker {
 }
 
 impl PluginRuntime for MockRuntime {
-    fn create_worker(
-        &self,
-        _config: &PluginConfig,
-    ) -> Result<Box<dyn PluginWorker>, RuntimeError> {
+    fn create_worker(&self, _config: &PluginConfig) -> Result<Box<dyn PluginWorker>, RuntimeError> {
         Ok(Box::new(MockWorker {
             dropped: self.dropped.clone(),
         }))
@@ -36,11 +27,7 @@ impl PluginRuntime for MockRuntime {
 }
 
 impl PluginWorker for MockWorker {
-    fn call(
-        &mut self,
-        _function: &str,
-        input: &[u8],
-    ) -> Result<Vec<u8>, RuntimeError> {
+    fn call(&mut self, _function: &str, input: &[u8]) -> Result<Vec<u8>, RuntimeError> {
         Ok(input.to_vec())
     }
 }
@@ -69,23 +56,15 @@ async fn test_worker_thread_exit_confirmation() {
     };
 
     // 1. 创建 Worker。
-    let worker = WorkerHandle::spawn(
-        runtime,
-        config,
-    )
-    .await
-    .unwrap();
+    let worker = WorkerHandle::spawn(runtime, config).await.unwrap();
 
     // 2. 获取独立退出观察句柄。
-    let mut exit_handle = worker.exit_handle();
+    let exit_handle = worker.exit_handle();
 
     assert!(!exit_handle.is_exited());
 
     // 3. 验证 Worker 正常调用。
-    let result = worker
-        .call("echo", b"hello".to_vec())
-        .await
-        .unwrap();
+    let result = worker.call("echo", b"hello".to_vec()).await.unwrap();
 
     assert_eq!(result, b"hello".to_vec());
 
@@ -93,7 +72,7 @@ async fn test_worker_thread_exit_confirmation() {
     drop(worker);
 
     // 5. 等待 OS 线程真正退出。
-    exit_handle.wait().await;
+    exit_handle.wait().await.unwrap();
 
     // 6. 确认退出通知已经发出。
     assert!(exit_handle.is_exited());

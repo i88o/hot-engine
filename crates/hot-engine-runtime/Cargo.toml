@@ -1,4 +1,3 @@
-
 [package]
 name = "hot-engine-runtime"
 version.workspace = true
@@ -6,9 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-hot-engine-api = { path = "../hot-engine-api" }
 hot-engine-core = { path = "../hot-engine-core" }
-
-# 下一步验证 Extism 官方 SDK 后再添加依赖
 extism = "1.42.0"
+
+[dev-dependencies]
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }

@@ -1,15 +1,9 @@
-
 use std::sync::Arc;
 use std::thread;
 
 use tokio::sync::{mpsc, oneshot, watch};
 
-use crate::runtime::{
-    PluginConfig,
-    PluginRuntime,
-    PluginWorker,
-    RuntimeError,
-};
+use crate::runtime::{PluginConfig, PluginRuntime, PluginWorker, RuntimeError};
 
 const WORKER_QUEUE_CAPACITY: usize = 64;
 
@@ -38,16 +32,13 @@ impl WorkerExitHandle {
 
         loop {
             if let Some(result) = receiver.borrow_and_update().clone() {
-                return result.map_err(|message| {
-                    RuntimeError::new(message)
-                });
+                return result.map_err(|message| RuntimeError::new(message));
             }
 
-            receiver.changed().await.map_err(|_| {
-                RuntimeError::new(
-                    "worker exit notification channel closed",
-                )
-            })?;
+            receiver
+                .changed()
+                .await
+                .map_err(|_| RuntimeError::new("worker exit notification channel closed"))?;
         }
     }
 }
@@ -70,14 +61,11 @@ impl WorkerHandle {
         runtime: Arc<dyn PluginRuntime>,
         config: PluginConfig,
     ) -> Result<Self, RuntimeError> {
-        let (sender, mut receiver) =
-            mpsc::channel::<WorkerCommand>(WORKER_QUEUE_CAPACITY);
+        let (sender, mut receiver) = mpsc::channel::<WorkerCommand>(WORKER_QUEUE_CAPACITY);
 
-        let (ready_sender, ready_receiver) =
-            oneshot::channel::<Result<(), RuntimeError>>();
+        let (ready_sender, ready_receiver) = oneshot::channel::<Result<(), RuntimeError>>();
 
-        let (joined_sender, _) =
-            watch::channel::<Option<Result<(), String>>>(None);
+        let (joined_sender, _) = watch::channel::<Option<Result<(), String>>>(None);
 
         let exit_state = Arc::new(WorkerExitState {
             joined: joined_sender.clone(),
@@ -104,9 +92,7 @@ impl WorkerHandle {
                 drop(worker);
             })
             .map_err(|error| {
-                RuntimeError::new(format!(
-                    "failed to spawn worker thread: {error}"
-                ))
+                RuntimeError::new(format!("failed to spawn worker thread: {error}"))
             })?;
 
         // 始终安排后台任务负责 join。
@@ -116,25 +102,16 @@ impl WorkerHandle {
         tokio::task::spawn_blocking(move || {
             let result = join_handle
                 .join()
-                .map_err(|_| {
-                    "worker thread panicked".to_string()
-                });
+                .map_err(|_| "worker thread panicked".to_string());
 
             let _ = joined_sender.send(Some(result));
         });
 
         match ready_receiver.await {
-            Ok(Ok(())) => {
-                Ok(Self {
-                    sender,
-                    exit_state,
-                })
-            }
+            Ok(Ok(())) => Ok(Self { sender, exit_state }),
 
             Ok(Err(error)) => {
-                let exit_handle = WorkerExitHandle {
-                    state: exit_state,
-                };
+                let exit_handle = WorkerExitHandle { state: exit_state };
 
                 let _ = exit_handle.wait().await;
 
@@ -142,9 +119,7 @@ impl WorkerHandle {
             }
 
             Err(_) => {
-                let exit_handle = WorkerExitHandle {
-                    state: exit_state,
-                };
+                let exit_handle = WorkerExitHandle { state: exit_state };
 
                 let _ = exit_handle.wait().await;
 
@@ -160,8 +135,7 @@ impl WorkerHandle {
         function: impl Into<String>,
         input: Vec<u8>,
     ) -> Result<Vec<u8>, RuntimeError> {
-        let (response_sender, response_receiver) =
-            oneshot::channel();
+        let (response_sender, response_receiver) = oneshot::channel();
 
         let command = WorkerCommand::Call {
             function: function.into(),
@@ -172,15 +146,11 @@ impl WorkerHandle {
         self.sender
             .send(command)
             .await
-            .map_err(|_| {
-                RuntimeError::new("worker is no longer available")
-            })?;
+            .map_err(|_| RuntimeError::new("worker is no longer available"))?;
 
         response_receiver
             .await
-            .map_err(|_| {
-                RuntimeError::new("worker dropped the call response")
-            })?
+            .map_err(|_| RuntimeError::new("worker dropped the call response"))?
     }
 
     pub fn is_closed(&self) -> bool {
@@ -204,10 +174,7 @@ impl WorkerHandle {
     }
 }
 
-fn run_worker(
-    worker: &mut dyn PluginWorker,
-    receiver: &mut mpsc::Receiver<WorkerCommand>,
-) {
+fn run_worker(worker: &mut dyn PluginWorker, receiver: &mut mpsc::Receiver<WorkerCommand>) {
     while let Some(command) = receiver.blocking_recv() {
         match command {
             WorkerCommand::Call {

@@ -7,6 +7,11 @@ license.workspace = true
 
 [dependencies]
 hot-engine-api = { path = "../hot-engine-api" }
+
+
+
+
+thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = [
     "sync",
     "rt",

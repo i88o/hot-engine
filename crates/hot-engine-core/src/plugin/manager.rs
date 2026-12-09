@@ -1,15 +1,10 @@
-
 use std::sync::Arc;
 
 use crate::{
-    Generation,
-    GenerationManager,
-    PluginConfig,
-    PluginRuntime,
-    RuntimeError,
-    SharedGeneration,
-    WorkerHandle,
+    Generation, GenerationManager, PluginConfig, PluginRuntime, SharedGeneration, WorkerHandle,
 };
+
+use super::PluginManagerError;
 
 pub struct PluginManager {
     runtime: Arc<dyn PluginRuntime>,
@@ -28,16 +23,10 @@ impl PluginManager {
     async fn create_generation(
         &self,
         config: PluginConfig,
-    ) -> Result<SharedGeneration, RuntimeError> {
-        let worker = WorkerHandle::spawn(
-            self.runtime.clone(),
-            config.clone(),
-        )
-        .await?;
+    ) -> Result<SharedGeneration, PluginManagerError> {
+        let worker = WorkerHandle::spawn(self.runtime.clone(), config.clone()).await?;
 
-        let generation = Arc::new(
-            Generation::new(config.name, worker),
-        );
+        let generation = Arc::new(Generation::new(config.name, worker));
 
         Ok(generation)
     }
@@ -46,18 +35,13 @@ impl PluginManager {
     pub async fn load_plugin(
         &self,
         config: PluginConfig,
-    ) -> Result<SharedGeneration, RuntimeError> {
+    ) -> Result<SharedGeneration, PluginManagerError> {
         let generation = self.create_generation(config).await?;
 
         self.generations
             .activate(generation.clone())
             .await
-            .map_err(|state| {
-                RuntimeError::new(format!(
-                    "failed to activate generation: {:?}",
-                    state
-                ))
-            })?;
+            .map_err(|state| PluginManagerError::Activation(format!("{:?}", state)))?;
 
         Ok(generation)
     }
@@ -74,7 +58,7 @@ impl PluginManager {
         config: PluginConfig,
         health_check_function: impl Into<String>,
         health_check_input: Vec<u8>,
-    ) -> Result<SharedGeneration, RuntimeError> {
+    ) -> Result<SharedGeneration, PluginManagerError> {
         let plugin_name = config.name.clone();
 
         // 创建候选 Generation，不影响当前版本。
@@ -83,17 +67,10 @@ impl PluginManager {
         // 在候选版本上执行健康检查。
         candidate
             .worker()
-            .call(
-                health_check_function,
-                health_check_input,
-            )
+            .call(health_check_function, health_check_input)
             .await
             .map_err(|error| {
-                RuntimeError::new(format!(
-                    "plugin '{}' health check failed: {}",
-                    plugin_name,
-                    error
-                ))
+                PluginManagerError::HealthCheck(format!("plugin '{}': {}", plugin_name, error))
             })?;
 
         // 健康检查成功后才正式切换。
@@ -101,11 +78,7 @@ impl PluginManager {
             .activate(candidate.clone())
             .await
             .map_err(|state| {
-                RuntimeError::new(format!(
-                    "plugin '{}' activation failed: {:?}",
-                    plugin_name,
-                    state
-                ))
+                PluginManagerError::Activation(format!("plugin '{}': {:?}", plugin_name, state))
             })?;
 
         Ok(candidate)
@@ -116,17 +89,11 @@ impl PluginManager {
     /// 当前 Generation 会被标记为 Retired 并从 Manager 中移除。
     /// 已经持有该 Generation 的在途请求可以继续执行。
     /// 最后一个引用释放后，Worker 会自动退出。
-    pub async fn unload_plugin(
-        &self,
-    ) -> Result<(), RuntimeError> {
+    pub async fn unload_plugin(&self) -> Result<(), PluginManagerError> {
         self.generations
             .clear()
             .await
-            .ok_or_else(|| {
-                RuntimeError::new(
-                    "plugin is not loaded or failed to unload",
-                )
-            })?;
+            .ok_or(PluginManagerError::NotLoaded)?;
 
         Ok(())
     }
@@ -141,18 +108,17 @@ impl PluginManager {
         &self,
         function: impl Into<String>,
         input: Vec<u8>,
-    ) -> Result<Vec<u8>, RuntimeError> {
+    ) -> Result<Vec<u8>, PluginManagerError> {
         let generation = self
             .generations
             .current()
             .await
-            .ok_or_else(|| {
-                RuntimeError::new("plugin is not loaded")
-            })?;
+            .ok_or(PluginManagerError::NotLoaded)?;
 
         generation
             .worker()
             .call(function, input)
             .await
+            .map_err(PluginManagerError::from)
     }
 }
