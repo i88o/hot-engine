@@ -1,0 +1,35 @@
+# Hot Engine 项目行为准则（Cline Rules）
+
+本文件记录本项目要求 Cline 严格遵守的行为准则，任何任务都不得违反。
+
+## 1. 文档保护
+
+- 不许随意删除任何文档：`README.md`、`docs/` 下的文档、设计说明、代码注释文档等一律不得擅自删除。
+- 确需删除、重命名或大规模改写文档时，必须先说明原因并取得用户确认。
+- 文档中禁止写入任何密钥、Token、账号、密码等敏感信息；发现文档里已有敏感信息时，提醒用户处理，且不得将其提交到 git。
+
+## 2. 修改代码前先做 git 备份
+
+- 动手改代码前先执行 `git status`，确认工作区状态。
+- 工作区若存在未提交改动，先用中文描述提交一次备份（例如：`备份：说明当前改动内容`）。
+- 备份提交只包含属于本次备份范围的改动，禁止用 `git add -A` 把临时文件、敏感信息一起提交。
+
+## 3. 修改完成后必须测试
+
+- 代码修改后必须运行测试，未通过不得提交：
+  - 单 crate：`cargo test -p <crate>`
+  - 全工作区：`cargo test --workspace`
+  - 格式与静态检查：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets`
+  - UniFFI 跨语言：`cargo build -p hot-engine-uniffi --features cli`，再用 `uniffi-bindgen` 生成绑定并在 `crates/hot-engine-uniffi/bindings/python` 下验证调用链路。
+- 测试结果（通过/失败、执行了哪些命令）要如实汇报，不得假设未实际运行的测试通过。
+
+## 4. 测试通过后提交 git，使用中文描述
+
+- 测试通过后提交本次改动，commit message 用中文描述，说明改了什么、为什么改、测试怎么验证的。
+- 提交时精确指定文件（`git add <文件>`），保持提交范围清晰，便于回滚。
+
+## 5. 其他
+
+- 遵循现有代码风格与分层设计：`hot-engine-api` / `hot-engine-core` / `hot-engine-runtime` / `hot-engine`（Facade）/ `hot-engine-uniffi`。
+- Core 不直接依赖 Extism，Wasm 执行细节收敛在 Runtime。
+- 不擅自引入新的第三方依赖，如需新增应先说明理由并确认。
