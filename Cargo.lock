@@ -977,6 +977,7 @@ dependencies = [
  "hot-engine-api",
  "hot-engine-core",
  "hot-engine-runtime",
+ "serde_json",
  "tokio",
 ]
 
@@ -984,6 +985,8 @@ dependencies = [
 name = "hot-engine-api"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 

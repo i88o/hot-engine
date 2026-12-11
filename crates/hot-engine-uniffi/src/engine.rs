@@ -1,11 +1,6 @@
-
 use std::sync::Arc;
 
-use hot_engine::{
-    HotEngine as RustHotEngine,
-    PluginConfig,
-    PluginId,
-};
+use hot_engine::{HotEngine as RustHotEngine, PluginConfig, PluginId};
 
 use crate::error::FfiError;
 
@@ -23,9 +18,7 @@ impl HotEngine {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
-            .map_err(|error| {
-                FfiError::RuntimeInitialization(error.to_string())
-            })?;
+            .map_err(|error| FfiError::RuntimeInitialization(error.to_string()))?;
 
         Ok(Arc::new(Self {
             inner: RustHotEngine::new(),
@@ -33,25 +26,13 @@ impl HotEngine {
         }))
     }
 
-    pub fn load_plugin(
-        &self,
-        plugin_id: String,
-        wasm_path: String,
-    ) -> Result<(), FfiError> {
+    pub fn load_plugin(&self, plugin_id: String, wasm_path: String) -> Result<(), FfiError> {
         let id = PluginId::new(plugin_id.clone());
 
-        let config = PluginConfig::new(
-            plugin_id,
-            wasm_path,
-        );
+        let config = PluginConfig::new(plugin_id, wasm_path);
 
         self.runtime
-            .block_on(
-                self.inner.load_plugin(
-                    id,
-                    config,
-                ),
-            )
+            .block_on(self.inner.load_plugin(id, config))
             .map_err(|error| FfiError::Engine(error.to_string()))
     }
 
@@ -64,20 +45,15 @@ impl HotEngine {
     ) -> Result<(), FfiError> {
         let id = PluginId::new(plugin_id.clone());
 
-        let config = PluginConfig::new(
-            plugin_id,
-            wasm_path,
-        );
+        let config = PluginConfig::new(plugin_id, wasm_path);
 
         self.runtime
-            .block_on(
-                self.inner.reload_plugin(
-                    &id,
-                    config,
-                    health_check_function,
-                    health_check_input,
-                ),
-            )
+            .block_on(self.inner.reload_plugin(
+                &id,
+                config,
+                health_check_function,
+                health_check_input,
+            ))
             .map_err(|error| FfiError::Engine(error.to_string()))
     }
 
@@ -90,13 +66,7 @@ impl HotEngine {
         let id = PluginId::new(plugin_id);
 
         self.runtime
-            .block_on(
-                self.inner.call(
-                    &id,
-                    function,
-                    input,
-                ),
-            )
+            .block_on(self.inner.call(&id, function, input))
             .map_err(|error| FfiError::Engine(error.to_string()))
     }
 }

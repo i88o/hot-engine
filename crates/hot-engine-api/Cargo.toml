@@ -10,3 +10,10 @@ license.workspace = true
 
 
 thiserror = "2.0.21"
+
+# JSON 插件清单与调试协议。
+#
+# 说明：serde / serde_json 已经是 extism 的传递依赖（见 Cargo.lock），
+# 这里只是把它们提升为直接依赖，不会引入新的第三方 crate。
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"

@@ -29,6 +29,26 @@ pub enum HotEngineError {
     #[error("configuration error: {0}")]
     Configuration(String),
 
+    /// 插件清单解析或校验失败。
+    #[error("manifest error: {0}")]
+    Manifest(String),
+
+    /// 未找到业务对应的插件。
+    #[error("business not found: {0}")]
+    BusinessNotFound(String),
+
+    /// 业务标识冲突。
+    #[error("business conflict: {0}")]
+    BusinessConflict(String),
+
+    /// 业务标识与插件声明不一致。
+    #[error("business mismatch: {0}")]
+    BusinessMismatch(String),
+
+    /// 一次性导入的插件需要显式声明升级。
+    #[error("manual upgrade required: {0}")]
+    ManualUpgradeRequired(String),
+
     /// 内部错误。
     #[error("internal error: {0}")]
     Internal(String),

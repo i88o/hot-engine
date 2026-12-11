@@ -10,6 +10,10 @@ pub use runtime::{PluginConfig, PluginRuntime, PluginWorker, RuntimeError};
 
 pub mod plugin;
 
-pub use plugin::{PluginManager, PluginManagerError, PluginRegistry, PluginRegistryError};
+pub use plugin::{
+    BusinessProbe, HealthCheckRequest, ManifestApplyReport, PluginApplyReport, PluginManager,
+    PluginManagerError, PluginOutcome, PluginRecord, PluginRegistry, PluginRegistryError,
+    PluginUpdatePlan, PreparedGeneration, UpdateReason, plan_update,
+};
 
 pub use worker::{WorkerExitHandle, WorkerHandle};

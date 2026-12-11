@@ -33,3 +33,38 @@
 - 遵循现有代码风格与分层设计：`hot-engine-api` / `hot-engine-core` / `hot-engine-runtime` / `hot-engine`（Facade）/ `hot-engine-uniffi`。
 - Core 不直接依赖 Extism，Wasm 执行细节收敛在 Runtime。
 - 不擅自引入新的第三方依赖，如需新增应先说明理由并确认。
+
+## 6. 功能需求
+给我优化改消费端注册过的自动热更新,如果是没用注册过的要手动声明,客户端用一个json文件来管理文档wasm,主要区分自动更新,一次性导入使用需要注意的是即使是一次性导入也可能修复补丁,也是需要热更    use extism_pdk::*;
+
+/// 插件健康检查。
+///
+/// 正常情况下返回 "ok"。
+#[plugin_fn]
+pub fn health_check(_input: String) -> FnResult<String> {
+    Ok("ok".to_string())
+}
+
+/// 返回当前插件版本。
+#[plugin_fn]
+pub fn version(_input: String) -> FnResult<String> {
+    Ok("1".to_string())
+}
+
+
+
+///负责的业务描述
+#[plugin_fn]
+pub fn BusinessDescription(_input: String) -> FnResult<String> {
+    Ok("Coupon".to_string())
+}判断业务,帮我补充kt,然后还要适配java,给我优化项目,并进行严格的测试时,龙鱼测试,企业型测试发给我
+展开记得带上完整的注释还有声明文件,消费端要kt,py,java,使用protobuf协议grpc协议,还有普通json用来临时调试
+收起
+kt,py,java都是使用uniffi
+
+还有额外cABI
+cABI是一个单独兜底的,优先使用uniffi
+并进行企业化测试
+收起
+
+

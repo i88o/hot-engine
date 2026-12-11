@@ -1,0 +1,19 @@
+[package]
+name = "business-plugin"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+extism-pdk = "1.4.1"
+
+[features]
+default = []
+
+# 用于构建补丁版本（v2）。
+# 同一个插件源码可以编译出业务版本相同、补丁版本不同的 Wasm。
+v2 = []
+
+[workspace]

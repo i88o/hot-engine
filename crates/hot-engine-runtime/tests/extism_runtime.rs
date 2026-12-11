@@ -40,11 +40,11 @@ async fn test_load_and_call_wasm_plugin() {
 
     let health = manager.call("health_check", vec![]).await.unwrap();
 
-    assert_eq!(health, b"healthy".to_vec());
+    assert_eq!(health, b"ok".to_vec());
 
     let version = manager.call("version", vec![]).await.unwrap();
 
-    assert_eq!(version, b"v1".to_vec());
+    assert_eq!(version, b"1".to_vec());
 }
 
 #[tokio::test]
@@ -73,7 +73,7 @@ async fn test_reload_wasm_plugin() {
     // 新请求应该进入 v2。
     let new_result = manager.call("version", vec![]).await.unwrap();
 
-    assert_eq!(new_result, b"v2".to_vec());
+    assert_eq!(new_result, b"2".to_vec());
 
     // 旧 Generation 仍然可以调用。
     let old_result = old_generation
@@ -82,7 +82,7 @@ async fn test_reload_wasm_plugin() {
         .await
         .unwrap();
 
-    assert_eq!(old_result, b"v1".to_vec());
+    assert_eq!(old_result, b"1".to_vec());
 }
 
 #[tokio::test]
@@ -97,7 +97,7 @@ async fn test_failed_reload_preserves_old_generation() {
 
     let initial_version = manager.call("version", vec![]).await.unwrap();
 
-    assert_eq!(initial_version, b"v1".to_vec());
+    assert_eq!(initial_version, b"1".to_vec());
 
     let reload_result = manager
         .reload_plugin(create_config("broken"), "health_check", vec![])
@@ -116,7 +116,7 @@ async fn test_failed_reload_preserves_old_generation() {
 
     let current_version = manager.call("version", vec![]).await.unwrap();
 
-    assert_eq!(current_version, b"v1".to_vec());
+    assert_eq!(current_version, b"1".to_vec());
 
     assert_eq!(old_generation.state(), GenerationState::Active);
 }

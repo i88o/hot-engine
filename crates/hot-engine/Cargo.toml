@@ -10,6 +10,9 @@ hot-engine-api = { path = "../hot-engine-api" }
 hot-engine-core = { path = "../hot-engine-core" }
 hot-engine-runtime = { path = "../hot-engine-runtime" }
 
+# JSON 调试协议与清单报告序列化（serde_json 已存在于依赖图中）。
+serde_json = "1.0.157"
+
 
 [dev-dependencies]
 tokio = { version = "1.54.1",features = ["macros", "rt-multi-thread"] }
