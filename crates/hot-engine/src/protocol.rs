@@ -63,6 +63,14 @@ impl HotEngine {
             HotEngineError::Configuration(format!("invalid request json: {error}"))
         })?;
 
+        self.dispatch(&request).await
+    }
+
+    /// 分派一个已解析的 JSON 请求对象。
+    ///
+    /// JSON 与 Protobuf 两种协议共用同一套分派逻辑，保证：
+    /// 同一个语义请求在不同协议上得到等价的响应。
+    pub(crate) async fn dispatch(&self, request: &Value) -> Result<Value> {
         let op = request
             .get("op")
             .and_then(Value::as_str)

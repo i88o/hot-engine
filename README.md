@@ -1,3 +1,34 @@
+
+
+glm-5.3
+sensenova-6.8-flash-lite
+sensenova-6.8-flash
+deepseek-flash
+
+
+https://token.sensenova.cn/v1
+sk-ft-v2-01a25e14-84f2-7242-ba99-4a170b05ab14.aYwJzlvpV3Cg81Rx8DtvJQMXs-XhxMBREXSYriRZ7zg.Ad_n7rB85PdB7nWIVQrk1dI
+
+
+
+deepseek/deepseek-v4.1-flash-1017
+deepseek/deepseek-v4.1-flash-1017:free
+
+https://api.fortytwo.network/v1
+sk-KlkFAAm2C8lDBy4EUN9sSRLiQyityWVW
+
+
+deepseek-v4-flash-202605
+deepseek/deepseek-v4-flash-vision-exp
+hy4-preview
+
+https://tokenhub.tencentmaas.com/v1
+
+sk-x3lWTn7J72UaltZ5Y7XkkZssQfmkwpd6b8kXBerunqgujO3P
+先阅读.clinerules文件然后继续任务
+
+
+
 # Hot Engine
 
 Hot Engine 是一个基于 **Rust、Tokio 和 Extism** 构建的 Wasm 插件动态加载与热更新引擎。

@@ -1,0 +1,210 @@
+// Hot Engine 正式通信协议（Protobuf + gRPC）。
+//
+// 该文件是跨语言消费端（Kotlin / Python / Java）生成 gRPC 桩代码的唯一依据，
+// 字段编号与 `crates/hot-engine/src/protobuf.rs` 的手写 wire 编解码严格一一对应。
+// 修改本文件时必须同步修改 `protobuf.rs`，并补充 `crates/hot-engine/tests/protobuf_protocol.rs`
+// 的往返测试，避免跨语言调用静默读错字段。
+//
+// 分层约定：
+//
+//   消费端 -> UniFFI 绑定（优先）-> hot-engine
+//   消费端 -> gRPC 桩代码 -> 网关 -> hot-engine::request_proto / request_grpc_frame
+//
+// 说明：`protobuf.rs` 只依赖 serde_json 与标准库实现 wire 编解码，
+// 不引入 prost / tonic；gRPC 侧提供长度前缀帧（1 字节压缩标志 + 4 字节大端长度），
+// 可直接被既有 gRPC 网关转发，或由消费端自行接入 HTTP/2 传输层。
+
+syntax = "proto3";
+
+package hot_engine.v1;
+
+// Java / Kotlin 消费端生成参数。
+option java_multiple_files = true;
+option java_package = "com.hotengine.proto";
+option java_outer_classname = "HotEngineProto";
+
+// 插件更新模式。
+//
+// 与清单 JSON 的 `mode` 字段对应：
+// - AUTO      -> "auto"：版本或补丁变化时自动热更新；
+// - ONE_TIME  -> "one_time"：业务版本变化必须显式声明升级，
+//               但 allow_patch_hotfix 为 true 时同版本修复补丁仍会自动热更新。
+enum PluginMode {
+  PLUGIN_MODE_AUTO = 0;
+  PLUGIN_MODE_ONE_TIME = 1;
+}
+
+// 插件健康检查配置。
+message HealthCheckSpec {
+  // 健康检查函数名，默认 `health_check`。
+  string function = 1;
+
+  // 健康检查输入（UTF-8 文本）。
+  string input = 2;
+
+  // 期望输出；为空时只要调用成功即视为健康。
+  string expected = 3;
+}
+
+// 单个插件的声明，对应清单 JSON `plugins` 数组中的一项。
+message PluginSpec {
+  // 插件 ID（本清单内唯一）。
+  string id = 1;
+
+  // Wasm 文件路径；相对路径以清单文件所在目录为基准。
+  string wasm = 2;
+
+  // 业务版本，例如 `1.2.0`。
+  string version = 3;
+
+  // 补丁版本，例如 `1.2.0-hotfix1`；为空时等同于 version。
+  string patch = 4;
+
+  // 期望的业务标识，加载后与插件 BusinessDescription 返回值校验。
+  string business = 5;
+
+  // 业务描述函数名；为空时按 BusinessDescription / business_description / business 探测。
+  string business_function = 6;
+
+  // 更新模式。
+  PluginMode mode = 7;
+
+  // 一次性导入插件是否允许补丁热更新。
+  bool allow_patch_hotfix = 8;
+
+  // 插件级健康检查配置；为空时使用清单级默认配置。
+  HealthCheckSpec health_check = 9;
+}
+
+// 客户端插件清单。
+message PluginManifest {
+  // 清单结构版本，当前固定为 1。
+  uint32 schema_version = 1;
+
+  // 清单级默认健康检查配置。
+  HealthCheckSpec health_check = 2;
+
+  // 插件声明列表。
+  repeated PluginSpec plugins = 3;
+}
+
+// 统一请求消息。
+//
+// `op` 与 JSON 调试协议的 `op` 完全一致：
+// ping / list / call / call_business / load / declare / upgrade /
+// reload / unload / apply_manifest / business_of / plugin_of_business / contains。
+message EngineRequest {
+  // 操作名。
+  string op = 1;
+
+  // 插件 ID（`plugin` 为字符串时使用）。`declare` / `upgrade` 请改用 plugin_spec。
+  string plugin = 2;
+
+  // 调用目标函数名。
+  string function = 3;
+
+  // 调用输入（原始字节）。
+  bytes input = 4;
+
+  // 业务标识，用于 business_of / plugin_of_business / call_business。
+  string business = 5;
+
+  // Wasm 路径，用于 load / reload。
+  string wasm = 6;
+
+  // 插件显示名，用于 load。
+  string name = 7;
+
+  // 插件声明对象，用于 declare / upgrade（对应 JSON 协议的 `plugin` 对象）。
+  PluginSpec plugin_spec = 8;
+
+  // 插件清单对象，用于 apply_manifest（对应 JSON 协议的 `manifest` 对象）。
+  PluginManifest manifest = 9;
+
+  // 健康检查函数名，用于 reload。
+  string health_check = 10;
+
+  // 清单 JSON 文本，优先级高于 manifest 对象的字符串形态。
+  string manifest_json = 11;
+
+  // 调用输入（UTF-8 文本），优先级高于 input。
+  string input_text = 12;
+}
+
+// 插件版本记录，对应 JSON 协议 `list` 响应 `plugins` 数组中的一项。
+message PluginRecord {
+  // 插件 ID。
+  string plugin = 1;
+
+  // 业务标识。
+  string business = 2;
+
+  // 业务版本。
+  string version = 3;
+
+  // 补丁版本。
+  string patch = 4;
+
+  // 更新模式："auto" / "one_time"。
+  string mode = 5;
+
+  // Wasm 路径。
+  string wasm = 6;
+}
+
+// 统一响应消息。
+//
+// proto3 默认值（false / 0 / 空字符串）不会出现在 wire 上，
+// 消费端按语言默认值处理即可。
+message EngineResponse {
+  // 是否成功。
+  bool ok = 1;
+
+  // 失败原因，`ok = true` 时为空。
+  string error = 2;
+
+  // 调用输出（原始字节）。
+  bytes output = 3;
+
+  // 调用输出的 UTF-8 文本，仅在输出为合法 UTF-8 时填充。
+  string output_text = 4;
+
+  // 引擎标识，仅在 ping 时填充。
+  string engine = 5;
+
+  // 引擎版本，仅在 ping 时填充。
+  string version = 6;
+
+  // 清单应用报告 JSON（apply_manifest），结构与 JSON 调试协议一致。
+  string report_json = 7;
+
+  // 插件记录列表（list）。
+  repeated PluginRecord plugins = 8;
+
+  // 插件 ID（declare / upgrade / business_of / plugin_of_business / contains）。
+  string plugin = 9;
+
+  // 业务标识（business_of / plugin_of_business）。
+  string business = 10;
+
+  // 更新结果代码（upgrade）。
+  string outcome = 11;
+
+  // 插件是否已注册（contains）。
+  bool contains = 12;
+
+  // 已注册插件数量（contains）。
+  uint64 len = 13;
+}
+
+// 引擎服务。
+//
+// 一元调用即可完成全部操作；流式场景由网关按需封装。
+service HotEngineService {
+  // 处理单个 EngineRequest，返回 EngineResponse。
+  //
+  // 服务端实现建议直接桥接 hot_engine::HotEngine::request_proto：
+  // 该入口永不返回 gRPC 错误，所有失败都编码为 ok = false 的响应，
+  // 便于消费端统一处理业务错误。
+  rpc Request(EngineRequest) returns (EngineResponse);
+}

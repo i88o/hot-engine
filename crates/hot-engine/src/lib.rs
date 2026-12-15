@@ -22,7 +22,13 @@ pub use hot_engine_core::{
     UpdateReason,
 };
 
+mod protobuf;
 mod protocol;
+
+pub use protobuf::{
+    decode_grpc_frame, decode_request, decode_response, encode_grpc_frame, encode_request,
+    encode_response,
+};
 
 // --------------------------------------------------
 // HotEngine
