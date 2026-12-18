@@ -1,0 +1,98 @@
+
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows x64
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build
+        run: cargo build --release
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist
+          Copy-Item target/release/hot-engine.exe dist/
+          Compress-Archive -Path dist/hot-engine.exe `
+            -DestinationPath hot-engine-windows-x64.zip
+
+      - name: Upload Windows
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: hot-engine-windows-x64.zip
+
+  build-debian:
+    name: Build Debian x64
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build in Debian Bookworm
+        run: |
+          docker run --rm \
+            -v "$PWD:/src" \
+            -w /src \
+            rust:bookworm \
+            bash -c "
+              apt-get update &&
+              apt-get install -y build-essential pkg-config &&
+              cargo build --release
+            "
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp target/release/hot-engine dist/
+          tar -czf hot-engine-debian-x64.tar.gz -C dist hot-engine
+
+      - name: Upload Debian
+        uses: actions/upload-artifact@v4
+        with:
+          name: debian-x64
+          path: hot-engine-debian-x64.tar.gz
+
+  release:
+    name: Publish Release
+    needs:
+      - build-windows
+      - build-debian
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download Windows
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+          path: dist
+
+      - name: Download Debian
+        uses: actions/download-artifact@v4
+        with:
+          name: debian-x64
+          path: dist
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
