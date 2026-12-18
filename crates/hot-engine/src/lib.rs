@@ -125,9 +125,21 @@ pub use hot_engine_api::{
     CallBudget, HotEngineError, PluginConfig, PluginId, Result, DEFAULT_MAX_CALL_DURATION_MS,
 };
 
+pub use hot_engine_core::CallOutcome;
+
 mod audit;
 mod breaker;
 mod budget;
+mod canary_reload;
+mod capability;
+mod concurrency;
+mod dependency;
+mod fuel_budget;
+mod latency;
+mod resource_quota;
+mod signature;
+mod rollout;
+mod state_restore;
 mod recovery;
 mod recovery_plan;
 mod recovery_run;
@@ -149,6 +161,36 @@ mod inventory;
 
 pub use audit::{AuditLog, EngineEvent, EngineEventKind, DEFAULT_AUDIT_CAPACITY};
 pub use budget::BudgetStore;
+pub use concurrency::{
+    ConcurrencyPermit, ConcurrencyRegistry, DEFAULT_MAX_CONCURRENCY,
+};
+pub use fuel_budget::{
+    detect_anomaly, detect_anomaly_default, plugin_id_of, recommend_all, recommend_all_valid,
+    recommend_fuel, recommend_fuel_default, validate_recommendation, FuelAnomaly,
+    FuelRecommendation, DEFAULT_FUEL_ANOMALY_FACTOR, DEFAULT_FUEL_HEADROOM,
+};
+pub use canary_reload::{validate_plugin_id as validate_canary_plugin_id, CanaryReloader};
+pub use capability::{
+    validate_function_name, validate_plugin_id as validate_capability_plugin_id, CapabilityRegistry,
+    CapabilitySet, CAPABILITY_HEADER, MAX_CAPABILITY_FUNCTION_LEN, MAX_CAPABILITY_PLUGIN_ID_LEN,
+    WILDCARD,
+};
+pub use dependency::{DependencyGraph, MAX_DEPENDENCIES};
+pub use latency::{LatencySnapshot, LatencyTracker, DEFAULT_LATENCY_SAMPLES};
+pub use resource_quota::{
+    PluginResourceQuota, ResourceQuotaRegistry, DEFAULT_PLUGIN_INSTANCES,
+    DEFAULT_PLUGIN_MEMORY_BYTES, DEFAULT_PLUGIN_OUTPUT_BYTES,
+};
+pub use signature::{
+    hmac_sha256, sha256, sign, sign_file, to_hex, validate_secret, validate_signature,
+    verify_file, verify_signature, SignatureStore, MIN_SECRET_LEN, SIGNATURE_HEADER,
+    SIGNATURE_HEX_LEN,
+};
+pub use rollout::{
+    RolloutConfig, RolloutRegistry, RolloutSession, RolloutStage, DEFAULT_OBSERVATION_WINDOW,
+    DEFAULT_ROLLBACK_FAILURE_RATE, DEFAULT_ROLLOUT_PERCENT,
+};
+pub use state_restore::{EngineState, PluginState, ENGINE_STATE_HEADER};
 pub use recovery::{
     RollbackStack, VersionRecord, DEFAULT_ROLLBACK_DEPTH, MAX_ROLLBACK_DEPTH,
 };
@@ -353,6 +395,40 @@ impl HotEngine {
             self.stats.remove(plugin_id);
             self.breakers.remove(plugin_id);
             self.lifecycle.on_unload(plugin_id);
+        }
+
+        result
+    }
+
+    /// 判断插件 Worker 是否因连续超时被判定为不可继续使用。
+    pub async fn is_worker_poisoned(&self, plugin_id: &PluginId) -> Result<bool> {
+        self.registry
+            .is_poisoned(plugin_id)
+            .await
+            .map_err(map_registry_error)
+    }
+
+    /// 重建插件 Worker。
+    ///
+    /// 用于 Worker 被判定为 poisoned 后恢复：用同一份配置重新加载，
+    /// 旧 Generation 被替换，在途请求继续使用旧版本直至结束。
+    pub async fn rebuild_plugin(
+        &self,
+        plugin_id: &PluginId,
+        config: PluginConfig,
+    ) -> Result<()> {
+        let result = self
+            .registry
+            .rebuild_plugin(plugin_id, config)
+            .await
+            .map_err(map_registry_error);
+
+        if result.is_ok() {
+            self.audit.record(
+                EngineEventKind::Call,
+                plugin_id,
+                Some("rebuild".to_string()),
+            );
         }
 
         result

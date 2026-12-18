@@ -5,6 +5,7 @@ use std::sync::RwLock;
 use std::time::Instant;
 
 use hot_engine_api::{CallBudget, HotEngineError, PluginId, Result};
+use hot_engine_core::CallOutcome;
 
 use crate::{map_registry_error, EngineEventKind, HotEngine};
 
@@ -187,6 +188,64 @@ impl HotEngine {
             Ok(_) => {
                 self.breakers.record_success(plugin_id);
                 self.stats.record_success(plugin_id, started.elapsed());
+                self.audit.record(EngineEventKind::Call, plugin_id, Some(function));
+            }
+            Err(error) => {
+                self.breakers.record_failure(plugin_id);
+                self.stats
+                    .record_failure(plugin_id, started.elapsed(), error.to_string());
+                self.audit.record(
+                    EngineEventKind::CallFailed,
+                    plugin_id,
+                    Some(format!("{function}: {error}")),
+                );
+            }
+        }
+
+        result
+    }
+
+    /// 以显式预算调用插件，并回传 fuel 消耗。
+    pub async fn call_with_budget_measured(
+        &self,
+        plugin_id: &PluginId,
+        function: impl Into<String>,
+        input: Vec<u8>,
+        budget: &CallBudget,
+    ) -> Result<CallOutcome> {
+        budget.validate()?;
+
+        let started = Instant::now();
+        let function = function.into();
+
+        if let Err(error) = self.breakers.allow(plugin_id) {
+            self.audit.record(
+                EngineEventKind::CallFailed,
+                plugin_id,
+                Some(format!("{function}: {error}")),
+            );
+
+            return Err(error);
+        }
+
+        let result = self
+            .registry
+            .call_with_budget_measured(plugin_id, function.clone(), input, budget)
+            .await
+            .map_err(map_registry_error);
+
+        match &result {
+            Ok(outcome) => {
+                self.breakers.record_success(plugin_id);
+
+                match outcome.fuel_used {
+                    Some(fuel) => {
+                        self.stats
+                            .record_success_measured(plugin_id, started.elapsed(), fuel)
+                    }
+                    None => self.stats.record_success(plugin_id, started.elapsed()),
+                }
+
                 self.audit.record(EngineEventKind::Call, plugin_id, Some(function));
             }
             Err(error) => {

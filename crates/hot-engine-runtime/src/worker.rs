@@ -9,10 +9,19 @@
 //!
 //! 内核持有自己的线性内存（input/output 都存在内核内存里，与 extism 1.x 一致），
 //! 插件通过导入的内核函数（input_load_u8 / store_u8 / output_set 等）与宿主交换数据。
+//!
+//! ## 资源约束
+//! - **fuel**：约束指令条数，耗尽即 trap，可中断死循环；
+//! - **StoreLimits**：约束线性内存上限，防止插件申请数 GB 内存拖垮宿主进程。
+//!   两者互相独立，缺一不可。
 
-use hot_engine_core::{PluginWorker, RuntimeError};
-use wasmi::{Engine, Extern, ExternType, Func, Instance, Linker, Memory, Module, Store, Val};
+use hot_engine_core::{CallOutcome, PluginWorker, RuntimeError};
+use wasmi::{
+    Engine, Extern, ExternType, Func, Instance, Linker, Memory, Module, Store, StoreLimits,
+    StoreLimitsBuilder, Val,
+};
 
+use crate::limits::ResourceLimits;
 use crate::runtime::{DEFAULT_FUEL_LIMIT, EXTISM_ENV_MODULE, KERNEL_EXPORT_FUNCTIONS};
 
 /// wasmi 插件 Worker（非 Send / Sync，由其执行线程独占使用）。
@@ -21,28 +30,57 @@ pub(crate) struct WasmiPluginWorker {
     kernel: Module,
     plugin: Module,
     fuel_limit: u64,
+    /// 单次调用的资源上限（内存、实例数、表、输出体积）。
+    limits: ResourceLimits,
 }
 
 impl WasmiPluginWorker {
     /// 创建 Worker。`engine` 与 `kernel` 由运行时工厂共享（Module 可跨 Store 使用）。
-    pub(crate) fn new(engine: Engine, kernel: Module, plugin: Module, fuel_limit: u64) -> Self {
+    pub(crate) fn new(
+        engine: Engine,
+        kernel: Module,
+        plugin: Module,
+        fuel_limit: u64,
+        limits: ResourceLimits,
+    ) -> Self {
         Self {
             engine,
             kernel,
             plugin,
             fuel_limit,
+            limits,
         }
     }
 
     /// 执行一次插件函数调用（完整内核协议）。
     pub(crate) fn raw_call(&self, function: &str, input: &[u8]) -> Result<Vec<u8>, RuntimeError> {
+        self.raw_call_measured(function, input)
+            .map(CallOutcome::into_output)
+    }
+
+    /// 执行一次插件函数调用，并回传本次消耗的 fuel。
+    pub(crate) fn raw_call_measured(
+        &self,
+        function: &str,
+        input: &[u8],
+    ) -> Result<CallOutcome, RuntimeError> {
         // 1. 全新 Store + Linker：与 extism 的 reset-and-reinstantiate 语义一致。
-        let mut store = Store::new(&self.engine, ());
+        //
+        // Store 挂载 StoreLimits：fuel 只约束指令条数，管不住线性内存增长；
+        // 没有 limiter 时插件可申请数 GB 内存直到宿主 OOM。
+        let limits = StoreLimitsBuilder::new()
+            .memory_size(self.limits.memory_bytes())
+            .instances(self.limits.instances())
+            .table_elements(self.limits.table_elements())
+            .tables(self.limits.tables())
+            .build();
+        let mut store = Store::new(&self.engine, limits);
+        store.limiter(|state| state);
         store
             .set_fuel(self.fuel_limit)
             .map_err(|error| RuntimeError::new(format!("failed to set fuel: {error}")))?;
 
-        let mut linker = Linker::<()>::new(&self.engine);
+        let mut linker = Linker::<StoreLimits>::new(&self.engine);
 
         // 2. 实例化内核（内核无导入），并把导出注册到 extism:host/env。
         let kernel = self.instantiate_kernel(&mut store, &mut linker)?;
@@ -129,6 +167,14 @@ impl WasmiPluginWorker {
             }
         })?;
 
+        // 6.1 读取本次调用实际消耗的 fuel：调用前预算 - 调用后剩余。
+        //
+        // 该差值即插件本次执行的指令数，供上层做预算度量与异常告警。
+        let fuel_used = store
+            .get_fuel()
+            .ok()
+            .map(|remaining| self.fuel_limit.saturating_sub(remaining));
+
         // 7. 读取输出与错误：output_offset/output_length 指向内核内存；
         //    error_get 非零表示插件主动报错（extism error）。
         let output_offset = self
@@ -161,20 +207,27 @@ impl WasmiPluginWorker {
         }
 
         if output_length == 0 {
-            return Ok(Vec::new());
+            return Ok(CallOutcome::new(Vec::new(), fuel_used));
         }
-        self.read_kernel_bytes(&store, &memory, output_offset, output_length)
+
+        // 先校验长度再分配：插件报一个超大长度即可让宿主直接 OOM。
+        let output_length = self.limits.check_output_length(output_length)?;
+
+        let output = self
+            .read_kernel_bytes(&store, &memory, output_offset, output_length as i64)
             .map_err(|error| {
                 RuntimeError::new(format!("failed to read output from kernel memory: {error}"))
-            })
+            })?;
+
+        Ok(CallOutcome::new(output, fuel_used))
     }
 
     /// 实例化内核模块，并把内核导出（函数 + 内存 + extism_context 全局）注册到
     /// `extism:host/env` 命名空间，供插件导入。
     fn instantiate_kernel(
         &self,
-        store: &mut Store<()>,
-        linker: &mut Linker<()>,
+        store: &mut Store<StoreLimits>,
+        linker: &mut Linker<StoreLimits>,
     ) -> Result<Instance, RuntimeError> {
         let instance_pre = linker
             .instantiate(&mut *store, &self.kernel)
@@ -213,7 +266,7 @@ impl WasmiPluginWorker {
     fn kernel_call_zero_to_i64(
         &self,
         kernel: &Instance,
-        store: &mut Store<()>,
+        store: &mut Store<StoreLimits>,
         name: &str,
     ) -> Result<i64, RuntimeError> {
         let func = kernel
@@ -231,8 +284,8 @@ impl WasmiPluginWorker {
     /// 空实现按导入签名返回全零值，保持插件可加载；业务能力不受影响。
     fn add_stub_imports(
         &self,
-        store: &mut Store<()>,
-        linker: &mut Linker<()>,
+        store: &mut Store<StoreLimits>,
+        linker: &mut Linker<StoreLimits>,
     ) -> Result<(), RuntimeError> {
         for import in self.plugin.imports() {
             if import.module() != EXTISM_ENV_MODULE {
@@ -269,7 +322,7 @@ impl WasmiPluginWorker {
     /// 从内核内存读取 `[offset, offset + length)` 字节。
     fn read_kernel_bytes(
         &self,
-        store: &Store<()>,
+        store: &Store<StoreLimits>,
         memory: &Memory,
         offset: i64,
         length: i64,
@@ -289,6 +342,15 @@ impl PluginWorker for WasmiPluginWorker {
     /// 执行插件函数（透传给内核协议实现）。
     fn call(&mut self, function: &str, input: &[u8]) -> Result<Vec<u8>, RuntimeError> {
         self.raw_call(function, input)
+    }
+
+    /// 执行插件函数，并回传本次消耗的 fuel。
+    fn call_measured(
+        &mut self,
+        function: &str,
+        input: &[u8],
+    ) -> Result<CallOutcome, RuntimeError> {
+        self.raw_call_measured(function, input)
     }
 
     /// 覆盖后续调用的指令预算。

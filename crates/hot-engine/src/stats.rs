@@ -15,6 +15,8 @@ pub struct CallStatsSnapshot {
     pub successful_calls: u64,
     pub failed_calls: u64,
     pub total_duration: Duration,
+    pub total_fuel: u64,
+    pub measured_calls: u64,
     pub last_call_at: Option<SystemTime>,
     pub last_error: Option<String>,
 }
@@ -38,6 +40,15 @@ impl CallStatsSnapshot {
         }
     }
 
+    /// 已回传 fuel 的调用平均指令消耗。
+    pub fn average_fuel(&self) -> Option<u64> {
+        if self.measured_calls == 0 {
+            None
+        } else {
+            Some(self.total_fuel / self.measured_calls)
+        }
+    }
+
     pub fn is_healthy(&self, max_failure_rate: f64) -> bool {
         self.failure_rate() <= max_failure_rate
     }
@@ -49,15 +60,26 @@ struct CallStats {
     successes: AtomicU64,
     failures: AtomicU64,
     total_nanos: AtomicU64,
+    total_fuel: AtomicU64,
+    measured_calls: AtomicU64,
     last_call_at: Mutex<Option<SystemTime>>,
     last_error: Mutex<Option<String>>,
 }
 
 impl CallStats {
     fn observe(&self, elapsed: Duration, error: Option<String>) {
+        self.observe_measured(elapsed, error, None);
+    }
+
+    fn observe_measured(&self, elapsed: Duration, error: Option<String>, fuel: Option<u64>) {
         self.total.fetch_add(1, Ordering::Relaxed);
         self.total_nanos
             .fetch_add(elapsed.as_nanos() as u64, Ordering::Relaxed);
+
+        if let Some(fuel) = fuel {
+            self.total_fuel.fetch_add(fuel, Ordering::Relaxed);
+            self.measured_calls.fetch_add(1, Ordering::Relaxed);
+        }
 
         match &error {
             Some(_) => {
@@ -86,6 +108,8 @@ impl CallStats {
             successful_calls: self.successes.load(Ordering::Relaxed),
             failed_calls: self.failures.load(Ordering::Relaxed),
             total_duration: Duration::from_nanos(self.total_nanos.load(Ordering::Relaxed)),
+            total_fuel: self.total_fuel.load(Ordering::Relaxed),
+            measured_calls: self.measured_calls.load(Ordering::Relaxed),
             last_call_at: self.last_call_at.lock().ok().and_then(|slot| *slot),
             last_error: self.last_error.lock().ok().and_then(|slot| slot.clone()),
         }
@@ -96,6 +120,8 @@ impl CallStats {
         self.successes.store(0, Ordering::Relaxed);
         self.failures.store(0, Ordering::Relaxed);
         self.total_nanos.store(0, Ordering::Relaxed);
+        self.total_fuel.store(0, Ordering::Relaxed);
+        self.measured_calls.store(0, Ordering::Relaxed);
 
         if let Ok(mut slot) = self.last_call_at.lock() {
             *slot = None;
@@ -129,6 +155,24 @@ impl EngineStats {
         error: impl Into<String>,
     ) {
         self.entry(plugin_id).observe(elapsed, Some(error.into()));
+    }
+
+    /// 记录一次成功调用，并累计其 fuel 消耗。
+    pub fn record_success_measured(&self, plugin_id: &PluginId, elapsed: Duration, fuel: u64) {
+        self.entry(plugin_id)
+            .observe_measured(elapsed, None, Some(fuel));
+    }
+
+    /// 记录一次失败调用，并累计其 fuel 消耗。
+    pub fn record_failure_measured(
+        &self,
+        plugin_id: &PluginId,
+        elapsed: Duration,
+        error: impl Into<String>,
+        fuel: u64,
+    ) {
+        self.entry(plugin_id)
+            .observe_measured(elapsed, Some(error.into()), Some(fuel));
     }
 
     pub fn snapshot(&self, plugin_id: &PluginId) -> Result<CallStatsSnapshot> {

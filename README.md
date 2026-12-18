@@ -127,12 +127,27 @@ engine.reload_plugin(
 
 | 层级 | 内容 | 结果 |
 |---|---|---|
-| Rust 单元/集成 | `cargo test --workspace`（API/Core/Runtime/Facade/C ABI/UniFFI） | 35 全绿 |
+| Rust 单元/集成 | `cargo test --workspace`（API/Core/Runtime/Facade/C ABI/UniFFI） | 36 套件全绿 |
 | Python 绑定 | UniFFI 全链路 + gRPC 客户端 × 参考服务端（`clients/python`） | 45 OK |
 | Kotlin 真机驱动 | `KotlinDrive.kt` 9 场景（加载/调用/热更/竞态拒载/回滚/卸载） | ALL-PASS（249ms） |
 | Kotlin/Java 单元+门面 | 42 found / 41 successful（1 个按环境跳过）/ 0 failed | 全绿 |
 | 跨语言 gRPC IT | Kotlin 客户端 × Python 参考服务端（CheckUpdates/分块下载/SHA-256/ReportStatus/GetManifest） | 2/2 |
 | 真引擎集成 IT | `NativeEngineIT`：UniFFI 加载+调用、热更新、坏插件回滚、C ABI 兜底全流程、真引擎端到端 | 5/5 |
+
+### 5.0 治理与安全模块测试覆盖
+
+`hot-engine` 门面新增的治理模块均有独立测试文件，与实现一一对应：
+
+| 模块 | 测试文件 | 覆盖内容 |
+|---|---|---|
+| 耗时分布 | `tests/latency.rs` | 环形缓冲容量、P50/P90/P95/P99 分位、长尾可见性、插件隔离、重置 |
+| 灰度发布 | `tests/rollout.rs` | 流量分桶、失败率统计、自动回滚、观察窗口、阶段流转 |
+| 灰度接入热更 | `tests/canary_reload.rs` | 候选版本流量切换、评估、晋升、回滚、收尾 |
+| 重启状态恢复 | `tests/state_restore.rs` | 文本序列化往返、预算/灰度/并发限制还原、非法输入拒绝 |
+| 函数级能力白名单 | `tests/capability.rs` | 默认拒绝、通配符、注册/注销、文本往返、参数校验 |
+| 插件签名验签 | `tests/signature.rs` | SHA-256/HMAC-SHA256 向量、签名确定性、篡改检测、常量时间比较 |
+| 依赖拓扑 | `tests/dependency.rs` | 自依赖拒绝、直接/间接环检测、拓扑加载顺序、卸载前置校验 |
+| 资源配额 | `tests/resource_quota.rs` | 默认配额、插件级覆盖、内存/实例/输出体积校验 |
 
 ### 5.1 并发竞态修复（企业级测试发现）
 
@@ -162,10 +177,25 @@ Hot Engine 主要作为可复用的 Wasm 插件运行与生命周期管理基础
 
 已完成：Kotlin / Java / Python 三端消费端（UniFFI 首选 + C ABI 兜底）、gRPC 分发、JSON 调试通道、企业级测试矩阵。
 
+### 7.1 治理与安全能力
+
+`hot-engine` 门面在核心生命周期之上提供一组可独立启用的治理模块，全部为纯 Rust 实现，不引入新依赖：
+
+| 能力 | 入口 | 说明 |
+|---|---|---|
+| 耗时分布 | `LatencyTracker` | 每插件固定容量环形缓冲，输出 P50/P90/P95/P99 与长尾比 |
+| 灰度发布 | `RolloutRegistry` | 按插件 ID 稳定哈希分桶，支持观察窗口、失败率阈值与自动回滚 |
+| 灰度接入热更 | `CanaryReloader` | 包装 `PluginManager`，热更后按比例放量，评估通过再晋升 |
+| 重启状态恢复 | `EngineState` / `PluginState` | 文本格式持久化插件路径、预算、并发限制与灰度阶段，重启后还原 |
+| 函数级能力白名单 | `CapabilityRegistry` | 默认拒绝，按插件声明可调用函数，支持通配符 |
+| 插件签名验签 | `SignatureStore` | 纯 Rust SHA-256 + HMAC-SHA256，常量时间比较，支持文件级签名 |
+| 依赖拓扑 | `DependencyGraph` | 自依赖与环检测、拓扑加载顺序、卸载前置校验 |
+| 资源配额 | `ResourceQuotaRegistry` | 插件级内存、实例数、输出体积上限，支持默认值与覆盖 |
+
 后续计划：
 
 - 完善 gRPC 服务端的多租户与鉴权能力。
-- 增加 wasm 插件签名链（发布方签名 + 客户端验签）的可选启用路径。
+- 将签名验签接入插件加载主链路，形成发布方签名 + 客户端验签的强制路径。
 - 沉淀更多业务侧体检（BusinessDescription）样例。
 
 暂不引入复杂的任务编排、批处理、动态资源池或独立服务端架构，保持核心引擎轻量、独立和可复用。

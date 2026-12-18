@@ -25,10 +25,17 @@
 //! 5. 调用插件导出函数（无参数，0/1 个 i32 返回值）；
 //! 6. 读取 `output_offset`/`output_length` 取回输出；`error_get` 非零则视为调用失败，
 //!    错误信息即内核内存中的 UTF-8 字符串（与 extism `call_get_error_code` 行为一致）。
+//!
+//! ## 资源约束
+//! - `fuel`：指令条数上限，可中断死循环；
+//! - `memory_limit`：线性内存上限，防止插件申请数 GB 内存拖垮宿主进程。
+//!
+//! 两者互相独立：fuel 管不住内存增长，内存上限也管不住死循环。
 
 use hot_engine_core::{PluginConfig, PluginRuntime, PluginWorker, RuntimeError};
 use wasmi::{Config, Engine, Module};
 
+use crate::limits::ResourceLimits;
 use crate::worker::WasmiPluginWorker;
 
 /// Extism 内核模块二进制（取自 extism 1.42 发布包，协议与官方实现逐字节一致）。
@@ -42,6 +49,12 @@ pub(crate) const EXTISM_ENV_MODULE: &str = "extism:host/env";
 /// wasmi 解释器吞吐约 1~3 亿指令/秒，该默认值约等于 10~20 秒的纯计算上限，
 /// 用于兜底防死循环；可通过 [`ExtismPluginRuntime::with_fuel_limit`] 调整。
 pub const DEFAULT_FUEL_LIMIT: u64 = 2_000_000_000;
+
+/// 默认单次调用的线性内存上限：64 MiB。
+///
+/// 单个 Wasm 插件实例的线性内存通常远小于该值；超过即视为异常插件，
+/// 实例化或内存增长会被 wasmi 直接拒绝，避免拖垮宿主进程。
+pub use crate::limits::DEFAULT_MEMORY_LIMIT_BYTES;
 
 /// 内核导出函数清单：全部注册到 `extism:host/env`，供插件导入。
 pub(crate) const KERNEL_EXPORT_FUNCTIONS: &[&str] = &[
@@ -75,6 +88,7 @@ pub struct ExtismPluginRuntime {
     engine: Engine,
     kernel: Module,
     fuel_limit: u64,
+    limits: ResourceLimits,
 }
 
 impl ExtismPluginRuntime {
@@ -85,6 +99,20 @@ impl ExtismPluginRuntime {
 
     /// 以自定义 fuel 预算创建运行时。
     pub fn with_fuel_limit(fuel_limit: u64) -> Self {
+        Self::with_limits(fuel_limit, DEFAULT_MEMORY_LIMIT_BYTES)
+    }
+
+    /// 以自定义 fuel 预算与内存上限创建运行时。
+    pub fn with_limits(fuel_limit: u64, memory_limit: usize) -> Self {
+        let limits = ResourceLimits::default()
+            .with_memory_bytes(memory_limit)
+            .expect("internal error: memory limit must be greater than zero");
+
+        Self::with_resource_limits(fuel_limit, limits)
+    }
+
+    /// 以自定义 fuel 预算与完整资源上限创建运行时。
+    pub fn with_resource_limits(fuel_limit: u64, limits: ResourceLimits) -> Self {
         let mut config = Config::default();
         config.consume_fuel(true);
         let engine = Engine::new(&config);
@@ -95,7 +123,23 @@ impl ExtismPluginRuntime {
             engine,
             kernel,
             fuel_limit,
+            limits,
         }
+    }
+
+    /// 当前 fuel 预算。
+    pub fn fuel_limit(&self) -> u64 {
+        self.fuel_limit
+    }
+
+    /// 当前单次调用线性内存上限（字节）。
+    pub fn memory_limit(&self) -> usize {
+        self.limits.memory_bytes()
+    }
+
+    /// 当前完整资源上限。
+    pub fn resource_limits(&self) -> ResourceLimits {
+        self.limits
     }
 }
 
@@ -149,6 +193,7 @@ impl PluginRuntime for ExtismPluginRuntime {
             self.kernel.clone(),
             plugin_module,
             self.fuel_limit,
+            self.limits,
         )))
     }
 }

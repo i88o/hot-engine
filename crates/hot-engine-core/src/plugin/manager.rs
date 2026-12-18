@@ -3,7 +3,8 @@ use std::sync::Arc;
 use hot_engine_api::CallBudget;
 
 use crate::{
-    Generation, GenerationManager, PluginConfig, PluginRuntime, SharedGeneration, WorkerHandle,
+    CallOutcome, Generation, GenerationManager, PluginConfig, PluginRuntime, SharedGeneration,
+    WorkerHandle,
 };
 
 use super::PluginManagerError;
@@ -142,5 +143,50 @@ impl PluginManager {
             .call_with_budget(function, input, budget)
             .await
             .map_err(PluginManagerError::from)
+    }
+
+    /// 带执行预算调用当前插件，并回传 fuel 消耗。
+    pub async fn call_with_budget_measured(
+        &self,
+        function: impl Into<String>,
+        input: Vec<u8>,
+        budget: &CallBudget,
+    ) -> Result<CallOutcome, PluginManagerError> {
+        let generation = self
+            .generations
+            .current()
+            .await
+            .ok_or(PluginManagerError::NotLoaded)?;
+
+        generation
+            .worker()
+            .call_with_budget_measured(function, input, budget)
+            .await
+            .map_err(PluginManagerError::from)
+    }
+
+    /// 当前 Worker 是否因连续超时被判定为不可继续使用。
+    pub async fn is_poisoned(&self) -> bool {
+        match self.generations.current().await {
+            Some(generation) => generation.worker().is_poisoned(),
+            None => false,
+        }
+    }
+
+    /// 重建当前 Worker：用同一份配置重新加载插件。
+    ///
+    /// 仅在 Worker 被判定为 poisoned 时使用，重建后旧 Generation 被替换。
+    pub async fn rebuild_plugin(
+        &self,
+        config: PluginConfig,
+    ) -> Result<SharedGeneration, PluginManagerError> {
+        let generation = self.create_generation(config).await?;
+
+        self.generations
+            .activate(generation.clone())
+            .await
+            .map_err(|state| PluginManagerError::Activation(format!("{:?}", state)))?;
+
+        Ok(generation)
     }
 }

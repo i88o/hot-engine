@@ -4,7 +4,7 @@ use std::sync::Arc;
 use hot_engine_api::{CallBudget, PluginConfig, PluginId};
 use tokio::sync::{Mutex, RwLock};
 
-use crate::{PluginManager, PluginManagerError, PluginRuntime};
+use crate::{CallOutcome, PluginManager, PluginManagerError, PluginRuntime};
 
 /// 多插件注册表。
 ///
@@ -126,6 +126,46 @@ impl PluginRegistry {
             .call_with_budget(function, input, budget)
             .await
             .map_err(PluginRegistryError::from)
+    }
+
+    /// 带执行预算调用指定插件的函数，并回传 fuel 消耗。
+    pub async fn call_with_budget_measured(
+        &self,
+        plugin_id: &PluginId,
+        function: impl Into<String>,
+        input: Vec<u8>,
+        budget: &CallBudget,
+    ) -> Result<CallOutcome, PluginRegistryError> {
+        let manager = self.get_manager(plugin_id).await?;
+
+        manager
+            .call_with_budget_measured(function, input, budget)
+            .await
+            .map_err(PluginRegistryError::from)
+    }
+
+    /// 判断指定插件的 Worker 是否已被判定为 poisoned。
+    pub async fn is_poisoned(&self, plugin_id: &PluginId) -> Result<bool, PluginRegistryError> {
+        let manager = self.get_manager(plugin_id).await?;
+
+        Ok(manager.is_poisoned().await)
+    }
+
+    /// 重建指定插件的 Worker。
+    pub async fn rebuild_plugin(
+        &self,
+        plugin_id: &PluginId,
+        config: PluginConfig,
+    ) -> Result<(), PluginRegistryError> {
+        let operation_lock = self.get_operation_lock(plugin_id).await?;
+
+        let _operation_guard = operation_lock.lock().await;
+
+        let manager = self.get_manager(plugin_id).await?;
+
+        manager.rebuild_plugin(config).await?;
+
+        Ok(())
     }
 
     /// 卸载指定插件。

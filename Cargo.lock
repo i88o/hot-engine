@@ -336,6 +336,7 @@ dependencies = [
 name = "hot-engine-runtime"
 version = "0.1.0"
 dependencies = [
+ "hot-engine-api",
  "hot-engine-core",
  "tokio",
  "wasmi",
