@@ -1,3 +1,12 @@
+
+## Disclaimer / 免责声明
+
+This project involves AI-assisted development and refactoring.
+Please read the [Disclaimer](DISCLAIMER.md) before use.
+
+本项目使用 AI 辅助开发及迭代重构。
+使用前请务必阅读 [免责声明](DISCLAIMER.md)。
+
 # Hot Engine
 
 Hot Engine 是一个基于 **Rust、Tokio 和 wasmi** 构建的 Wasm 插件动态加载与热更新引擎。
