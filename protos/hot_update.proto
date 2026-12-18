@@ -1,0 +1,156 @@
+// Hot Engine 更新分发协议（Protobuf + gRPC）。
+//
+// 设计说明：
+// - 消费端（Kotlin / Java / Python）通过 HotUpdateService 获取清单、
+//   检查更新、下载插件工件、上报同步结果。
+// - 客户端策略语义（AUTO_HOT_UPDATE / ONE_TIME_IMPORT / MANUAL）与
+//   未声明拒绝逻辑全部在客户端执行；服务端只负责分发。
+// - 临时调试可使用普通 JSON（JsonFileUpdateFeed / JsonFileServer），
+//   生产环境使用本 gRPC 协议。
+syntax = "proto3";
+
+package hotengine.v1;
+
+// --------------------------------------------------
+// 公共枚举与消息
+// --------------------------------------------------
+
+// 更新策略（与客户端清单 JSON 的 policy 字段一致）。
+enum UpdatePolicy {
+  UPDATE_POLICY_UNSPECIFIED = 0;
+  // 注册过的插件：自动热更新。
+  AUTO_HOT_UPDATE = 1;
+  // 一次性导入：仅修复补丁自动热更（patchHotUpdate=true 时）。
+  ONE_TIME_IMPORT = 2;
+  // 全部更新手动声明。
+  MANUAL = 3;
+}
+
+// 版本变更类型。
+enum ChangeKind {
+  CHANGE_KIND_UNSPECIFIED = 0;
+  CHANGE_KIND_PATCH = 1;
+  CHANGE_KIND_MINOR = 2;
+  CHANGE_KIND_MAJOR = 3;
+}
+
+// 清单中的单个插件条目。
+message PluginEntry {
+  string plugin_id = 1;              // 插件 ID
+  string business = 2;               // 业务标识（BusinessDescription）
+  UpdatePolicy policy = 3;           // 更新策略
+  bool patch_hot_update = 4;         // 一次性导入下补丁是否自动热更
+  string current_version = 5;        // 当前版本
+  int64 installed_at_ms = 6;         // 安装时间（Unix 毫秒）
+  string source_uri = 7;             // 来源 URI（审计）
+  string sha256 = 8;                 // 工件 SHA-256
+  repeated HistoryEvent history = 9; // 历史事件
+}
+
+// 历史事件（审计）。
+message HistoryEvent {
+  string action = 1;   // install / manual_update / auto_patch / auto_update / boot_reconcile
+  string version = 2;  // 动作后的版本
+  int64 at_ms = 3;     // 时间（Unix 毫秒）
+  string detail = 4;   // 附加说明
+}
+
+// 服务端清单快照。
+message PluginManifest {
+  int32 schema_version = 1;            // 固定 1
+  ManifestDefaults defaults = 2;       // 探针函数名默认值
+  repeated PluginEntry plugins = 3;    // 全部插件条目
+}
+
+// 探针函数名默认值。
+message ManifestDefaults {
+  string health_check_function = 1;          // 默认 health_check
+  string version_function = 2;               // 默认 version
+  string business_description_function = 3;  // 默认 BusinessDescription
+}
+
+// 一条可用更新。
+message AvailableUpdate {
+  string plugin_id = 1;    // 插件 ID
+  string version = 2;      // 目标版本
+  string source_uri = 3;   // Wasm 下载 URI（可为空，客户端用 DownloadPlugin）
+  string sha256 = 4;       // 期望 SHA-256（十六进制小写）
+  ChangeKind change_kind = 5;  // 服务端标注的变更类型（客户端可复核）
+  bool is_patch = 6;       // 是否修复补丁
+  string release_note = 7; // 发布说明
+}
+
+// 客户端上报的单条同步结果。
+message SyncOutcome {
+  string plugin_id = 1;
+  string version = 2;
+  // APPLIED / SKIPPED / FAILED / NOT_DECLARED
+  string status = 3;
+  string reason = 4;
+}
+
+// --------------------------------------------------
+// 请求 / 响应
+// --------------------------------------------------
+
+message GetManifestRequest {
+  string client_id = 1;  // 客户端标识（便于灰度与审计）
+}
+
+message GetManifestResponse {
+  PluginManifest manifest = 1;
+  int64 server_time_ms = 2;
+}
+
+message CheckUpdatesRequest {
+  string client_id = 1;
+  // 客户端当前版本表：pluginId -> version
+  map<string, string> current_versions = 2;
+  // 客户端已声明插件 ID 集合（服务端可按需过滤）
+  repeated string declared_plugin_ids = 3;
+}
+
+message CheckUpdatesResponse {
+  repeated AvailableUpdate updates = 1;
+  int64 server_time_ms = 2;
+}
+
+message DownloadPluginRequest {
+  string plugin_id = 1;
+  string version = 2;
+}
+
+// 分块下载 Wasm 工件（服务端按 256KB 分块推送）。
+message PluginChunk {
+  bytes data = 1;
+  int64 total_size = 2;      // 总大小（首块携带，后续可为 0）
+  string sha256 = 3;         // 全量 SHA-256（首块携带，后续可为空）
+}
+
+message ReportStatusRequest {
+  string client_id = 1;
+  repeated SyncOutcome outcomes = 2;
+}
+
+message ReportStatusResponse {
+  bool accepted = 1;
+  string message = 2;
+}
+
+// --------------------------------------------------
+// 服务
+// --------------------------------------------------
+
+service HotUpdateService {
+  // 获取服务端清单快照。
+  rpc GetManifest(GetManifestRequest) returns (GetManifestResponse);
+
+  // 检查更新（对比客户端版本表）。
+  rpc CheckUpdates(CheckUpdatesRequest) returns (CheckUpdatesResponse);
+
+  // 分块下载插件工件（服务端流式）。
+  rpc DownloadPlugin(DownloadPluginRequest) returns (stream PluginChunk);
+
+  // 上报同步结果（审计与监控）。
+  rpc ReportStatus(ReportStatusRequest) returns (ReportStatusResponse);
+}

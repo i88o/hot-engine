@@ -3,6 +3,8 @@ use std::thread;
 
 use tokio::sync::{mpsc, oneshot, watch};
 
+use hot_engine_api::CallBudget;
+
 use crate::runtime::{PluginConfig, PluginRuntime, PluginWorker, RuntimeError};
 
 const WORKER_QUEUE_CAPACITY: usize = 64;
@@ -10,6 +12,13 @@ const WORKER_QUEUE_CAPACITY: usize = 64;
 /// Worker 退出状态。
 pub struct WorkerExitState {
     joined: watch::Sender<Option<Result<(), String>>>,
+    /// 常驻接收端：保证 watch 通道永不关闭。
+    ///
+    /// 若通道内没有任何接收端，`send()` 会静默失败并丢弃退出结果，
+    /// 导致 `WorkerExitHandle::wait()` 在 subscribe 之前错过 send 时
+    /// 永远等待一个不会发生的变更（挂死）。该接收端从不读取，
+    /// 仅用于维持通道存活；真实观察者通过 `Sender::subscribe()` 获取。
+    _keepalive: watch::Receiver<Option<Result<(), String>>>,
 }
 
 /// 独立的 Worker 退出观察句柄。
@@ -47,6 +56,7 @@ enum WorkerCommand {
     Call {
         function: String,
         input: Vec<u8>,
+        fuel: Option<u64>,
         response: oneshot::Sender<Result<Vec<u8>, RuntimeError>>,
     },
 }
@@ -65,10 +75,13 @@ impl WorkerHandle {
 
         let (ready_sender, ready_receiver) = oneshot::channel::<Result<(), RuntimeError>>();
 
-        let (joined_sender, _) = watch::channel::<Option<Result<(), String>>>(None);
+        // keepalive 接收端常驻于 exit_state，保证 join 结果不会因
+        // “观察者尚未 subscribe”而丢失（tokio watch 在无接收端时 send 静默失败）。
+        let (joined_sender, keepalive_receiver) = watch::channel::<Option<Result<(), String>>>(None);
 
         let exit_state = Arc::new(WorkerExitState {
             joined: joined_sender.clone(),
+            _keepalive: keepalive_receiver,
         });
 
         let join_handle = thread::Builder::new()
@@ -140,6 +153,7 @@ impl WorkerHandle {
         let command = WorkerCommand::Call {
             function: function.into(),
             input,
+            fuel: None,
             response: response_sender,
         };
 
@@ -151,6 +165,46 @@ impl WorkerHandle {
         response_receiver
             .await
             .map_err(|_| RuntimeError::new("worker dropped the call response"))?
+    }
+
+    pub async fn call_with_budget(
+        &self,
+        function: impl Into<String>,
+        input: Vec<u8>,
+        budget: &CallBudget,
+    ) -> Result<Vec<u8>, RuntimeError> {
+        budget.validate().map_err(|error| RuntimeError::new(error.to_string()))?;
+
+        let function = function.into();
+        let (response_sender, response_receiver) = oneshot::channel();
+
+        let command = WorkerCommand::Call {
+            function: function.clone(),
+            input,
+            fuel: budget.max_fuel(),
+            response: response_sender,
+        };
+
+        self.sender
+            .send(command)
+            .await
+            .map_err(|_| RuntimeError::new("worker is no longer available"))?;
+
+        let received = match budget.max_duration() {
+            Some(limit) => match tokio::time::timeout(limit, response_receiver).await {
+                Ok(received) => received,
+                Err(_) => {
+                    return Err(RuntimeError::new(format!(
+                        "call '{}' exceeded call budget of {} ms",
+                        function,
+                        limit.as_millis()
+                    )));
+                }
+            },
+            None => response_receiver.await,
+        };
+
+        received.map_err(|_| RuntimeError::new("worker dropped the call response"))?
     }
 
     pub fn is_closed(&self) -> bool {
@@ -175,13 +229,20 @@ impl WorkerHandle {
 }
 
 fn run_worker(worker: &mut dyn PluginWorker, receiver: &mut mpsc::Receiver<WorkerCommand>) {
+    let baseline_fuel = worker.fuel_limit();
+
     while let Some(command) = receiver.blocking_recv() {
         match command {
             WorkerCommand::Call {
                 function,
                 input,
+                fuel,
                 response,
             } => {
+                if let Some(target) = fuel.or(baseline_fuel) {
+                    worker.set_fuel_limit(target);
+                }
+
                 let result = worker.call(&function, &input);
                 let _ = response.send(result);
             }

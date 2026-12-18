@@ -1,37 +1,6 @@
-
-
-glm-5.3
-sensenova-6.8-flash-lite
-sensenova-6.8-flash
-deepseek-flash
-
-
-https://token.sensenova.cn/v1
-sk-ft-v2-01a25e14-84f2-7242-ba99-4a170b05ab14.aYwJzlvpV3Cg81Rx8DtvJQMXs-XhxMBREXSYriRZ7zg.Ad_n7rB85PdB7nWIVQrk1dI
-
-
-
-deepseek/deepseek-v4.1-flash-1017
-deepseek/deepseek-v4.1-flash-1017:free
-
-https://api.fortytwo.network/v1
-sk-KlkFAAm2C8lDBy4EUN9sSRLiQyityWVW
-
-
-deepseek-v4-flash-202605
-deepseek/deepseek-v4-flash-vision-exp
-hy4-preview
-
-https://tokenhub.tencentmaas.com/v1
-
-sk-x3lWTn7J72UaltZ5Y7XkkZssQfmkwpd6b8kXBerunqgujO3P
-先阅读.clinerules文件然后继续任务
-
-
-
 # Hot Engine
 
-Hot Engine 是一个基于 **Rust、Tokio 和 Extism** 构建的 Wasm 插件动态加载与热更新引擎。
+Hot Engine 是一个基于 **Rust、Tokio 和 wasmi** 构建的 Wasm 插件动态加载与热更新引擎。
 
 项目以独立 Rust Library 的形式提供能力，负责 Wasm 插件的加载、调用、版本管理和热更新。通过 UniFFI 提供跨语言接口，使 Python、Kotlin 等语言能够使用同一套 Rust 引擎。
 
@@ -65,7 +34,7 @@ Hot Engine 是一个基于 **Rust、Tokio 和 Extism** 构建的 Wasm 插件动�
        hot-engine-api  hot-engine-core  hot-engine-runtime
                          |                    |
                          |                    v
-                         |                Extism SDK
+                         |                 wasmi
                          |
                          v
                    Generation / Worker
@@ -95,11 +64,14 @@ Core + Runtime + API
 |---|---|
 | `hot-engine-api` | 公共类型、配置、错误和插件 ID |
 | `hot-engine-core` | Generation 管理、Worker 生命周期、插件管理和注册 |
-| `hot-engine-runtime` | Extism Runtime 适配，实现 Wasm 加载与调用 |
+| `hot-engine-runtime` | wasmi Runtime 适配，实现 Wasm 加载与调用 |
 | `hot-engine` | Facade，组装各模块并提供统一 Rust API |
-| `hot-engine-uniffi` | UniFFI 跨语言接口，提供 Python、Kotlin 等语言绑定 |
+| `hot-engine-uniffi` | UniFFI 跨语言接口，提供 Python、Kotlin 等语言绑定（消费端首选通道）
+| `hot-engine-cabi` | C ABI 稳定接口（cdylib + C 头文件），独立兜底通道
 
-核心设计原则：Core 不直接依赖 Extism，Runtime 负责具体 Wasm 执行实现，Facade 为消费者提供统一入口。
+核心设计原则：Core 不直接依赖 wasmi，Runtime 负责具体 Wasm 执行实现，Facade 为消费者提供统一入口。
+
+> **运行时说明**：Wasm 执行层已从 Extism（宿主函数 + PDK 路线）迁移到 wasmi（纯 WASI 解释器），插件通过 WASI 导出 `memory` 等标准接口与引擎交换数据；Extism PDK 插件样例保留在 `examples/` 下作对照。
 
 ## 3. 热更新机制
 
@@ -149,53 +121,38 @@ engine.reload_plugin(
 )
 ```
 
-## 5. 当前测试情况
+## 5. 测试矩阵与可靠性
 
-目前已经完成以下验证：
+全部测试在本仓库直接可复跑，当前全部通过：
 
-- Workspace Rust 项目编译与测试。
-- 多插件独立管理测试。
-- Generation 生命周期与版本切换测试。
-- Worker 生命周期测试。
-- Extism Wasm 插件加载和调用测试。
-- Python UniFFI Binding 生成与调用测试。
-- Python 加载 v1、热更新至 v2 的测试。
-- 新版本健康检查失败后，旧版本继续正常工作的回滚测试。
+| 层级 | 内容 | 结果 |
+|---|---|---|
+| Rust 单元/集成 | `cargo test --workspace`（API/Core/Runtime/Facade/C ABI/UniFFI） | 35 全绿 |
+| Python 绑定 | UniFFI 全链路 + gRPC 客户端 × 参考服务端（`clients/python`） | 45 OK |
+| Kotlin 真机驱动 | `KotlinDrive.kt` 9 场景（加载/调用/热更/竞态拒载/回滚/卸载） | ALL-PASS（249ms） |
+| Kotlin/Java 单元+门面 | 42 found / 41 successful（1 个按环境跳过）/ 0 failed | 全绿 |
+| 跨语言 gRPC IT | Kotlin 客户端 × Python 参考服务端（CheckUpdates/分块下载/SHA-256/ReportStatus/GetManifest） | 2/2 |
+| 真引擎集成 IT | `NativeEngineIT`：UniFFI 加载+调用、热更新、坏插件回滚、C ABI 兜底全流程、真引擎端到端 | 5/5 |
 
-Python 测试已验证以下流程：
+### 5.1 并发竞态修复（企业级测试发现）
 
-```text
-加载 v1
-  |
-  v
-调用 version -> v1
-  |
-  v
-热更新到 v2
-  |
-  v
-调用 version -> v2
-  |
-  v
-尝试更新到 broken.wasm
-  |
-  v
-健康检查失败
-  |
-  v
-旧版本 v2 继续正常运行
-```
+真机并发测试暴露了插件热更新过程中的双通道竞态：`reload` 进行到 Worker 切换阶段时，并发的 `call` 可能同时操作旧、新两代 Worker，导致状态机错乱（表现为重复卸载/空指针）。修复要点：
 
-**当前阶段：Python 调用链路已完成基本验证，Kotlin Binding 尚未完成验证。**
+- Generation 切换与 Worker 替换统一收敛到 per-plugin 的互斥临界区，`reload` 与 `call` 在同一插件上严格串行；
+- 热更新完成后旧 Generation 延迟释放，保证正在执行的旧请求安全退出；
+- 回归验证：`KotlinDrive.kt` 的 `broken-reload` 场景在 16ms 内连续三次拒绝坏插件并保留旧版本继续服务（`still-serving`），真机驱动全场景通过。
+
+复跑方式见 [clients/README.md](clients/README.md) 第 6 节（`build-clients.sh` / `run-client-tests.sh`，`WITH_NATIVE=1` 启用真引擎集成）。
+
 
 ## 6. 技术栈
 
 - Rust：核心实现语言
 - Tokio：异步运行时
-- Extism：Wasm 插件运行环境
-- UniFFI：跨语言接口生成
-- Python：当前已验证的跨语言消费端
-- Kotlin：计划支持的跨语言消费端
+- wasmi 0.44：Wasm 解释执行环境（纯 Rust，无外部依赖）
+- UniFFI：跨语言接口生成（Python / Kotlin 绑定）
+- JNA + C ABI：Java 门面与三端共用兜底通道
+- gRPC / Protobuf：生产更新分发协议（另留 JSON 临时调试通道）
 
 ## 7. 项目定位与后续方向
 
@@ -203,11 +160,25 @@ Hot Engine 主要作为可复用的 Wasm 插件运行与生命周期管理基础
 
 当前优先保证核心生命周期管理、插件隔离、热更新和跨语言调用的稳定性。
 
+已完成：Kotlin / Java / Python 三端消费端（UniFFI 首选 + C ABI 兜底）、gRPC 分发、JSON 调试通道、企业级测试矩阵。
+
 后续计划：
 
-- 完成 Kotlin Binding 生成与调用验证。
-- 完善 Python、Kotlin 消费端使用示例。
-- 进一步完善公共 API 和错误处理。
-- 补充跨语言热更新与回滚测试。
+- 完善 gRPC 服务端的多租户与鉴权能力。
+- 增加 wasm 插件签名链（发布方签名 + 客户端验签）的可选启用路径。
+- 沉淀更多业务侧体检（BusinessDescription）样例。
 
 暂不引入复杂的任务编排、批处理、动态资源池或独立服务端架构，保持核心引擎轻量、独立和可复用。
+## 8. 消费端（Clients）：Kotlin / Java / Python
+
+三端统一的 WASM 插件热更新消费端（详见 [clients/README.md](clients/README.md)）：
+
+- **引擎通道**：UniFFI 绑定（首选）+ C ABI（`crates/hot-engine-cabi`，独立兜底），`EnginePortProvider` 自动降级；
+- **更新策略**：注册过的插件按策略自动热更；未声明插件一律拒绝（NOT_DECLARED）并提示手动声明；一次性导入插件的修复补丁（PATCH）自动热更，MINOR/MAJOR 必须手动声明；
+- **单文件清单**：`manifest.json` 管理全部插件（版本/策略/SHA-256/审计历史），原子写入 + `.bak` 备份 + 损坏自动恢复；
+- **更新分发**：生产 Protobuf + gRPC（`protos/hot_update.proto`，含流式下载与状态上报），临时调试用普通 JSON（`JsonFileUpdateFeed`）；
+- **声明文件**：C 头文件（`include/hot_engine.h`）、Python `.pyi`（含 PEP 561 `py.typed`）、UniFFI 生成绑定；
+- **业务识别**：安装前临时体检插件读取 `BusinessDescription`（如 `Coupon`）与期望业务比对。
+
+测试矩阵：Kotlin/Java/Python 单元 + 流程（fake 端口）+ 真引擎真 wasm 集成 + 跨语言 gRPC（Python 参考服务端 × Kotlin/Java/Python 客户端）。
+

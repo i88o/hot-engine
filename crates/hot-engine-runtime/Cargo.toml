@@ -6,7 +6,7 @@ license.workspace = true
 
 [dependencies]
 hot-engine-core = { path = "../hot-engine-core" }
-extism = "1.42.0"
+wasmi = "0.44"
 
 [dev-dependencies]
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }

@@ -31,6 +31,14 @@ impl std::error::Error for RuntimeError {}
 pub trait PluginWorker: 'static {
     /// 执行插件函数
     fn call(&mut self, function: &str, input: &[u8]) -> Result<Vec<u8>, RuntimeError>;
+
+    /// 覆盖后续调用的指令预算；不支持计量实现的 Worker 可以忽略。
+    fn set_fuel_limit(&mut self, _fuel: u64) {}
+
+    /// 当前指令预算；不支持的实现返回 `None`。
+    fn fuel_limit(&self) -> Option<u64> {
+        None
+    }
 }
 
 /// 插件 Runtime 工厂

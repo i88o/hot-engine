@@ -1,9 +1,118 @@
 #![doc = "Hot Engine: a Rust library for managing multiple WebAssembly plugins with hot reload support."]
+//! # hot-engine
+//!
+//! `hot-engine` manages a set of WebAssembly plugins on top of the [wasmi] interpreter and
+//! exposes a facade that combines the plugin registry, runtime, and a set of dependency-free
+//! governance modules (statistics, audit, circuit breaking, health, alerting, configuration,
+//! file validation and persistence).
+//!
+//! [wasmi]: https://crates.io/crates/wasmi
+//!
+//! ## Feature overview
+//!
+//! | Area | Modules |
+//! | --- | --- |
+//! | Core lifecycle | [`HotEngine`], [`PluginConfig`], [`PluginId`] |
+//! | Observability | `stats`, `audit`, `audit_query`, `audit_export`, `metrics_export`, `metrics_compare`, `window`, `trace`, `diagnostics`, `text_table` |
+//! | Stability | `breaker`, `health`, `alert`, `retry`, `retry_queue`, `idempotency`, `limiter`, `quota`, `canary`, `plugin_locks` |
+//! | Safety | `guard`, `pipeline`, `trust`, `redact`, `bloom` |
+//! | Configuration | `options`, `ini`, `env_config`, `inventory`, `version_set`, `upgrade`, `catalog`, `json_builder` |
+//! | Files and utilities | `fsx`, `fs_watch`, `clock`, `text_util`, `call_request` |
+//!
+//! ## Quick start
+//!
+//! ```no_run
+//! use hot_engine::{HotEngine, PluginConfig, PluginId};
+//!
+//! # async fn run() -> hot_engine::Result<()> {
+//! let engine = HotEngine::new();
+//! let coupon = PluginId::from("coupon");
+//!
+//! engine
+//!     .load_plugin(
+//!         coupon.clone(),
+//!         PluginConfig::new("coupon", "plugins/coupon-1.0.0.wasm"),
+//!     )
+//!     .await?;
+//!
+//! let output = engine.call(&coupon, "apply", b"{\"amount\":100}".to_vec()).await?;
+//! assert!(!output.is_empty());
+//!
+//! engine
+//!     .reload_plugin(
+//!         &coupon,
+//!         PluginConfig::new("coupon", "plugins/coupon-1.0.1.wasm"),
+//!         "health_check",
+//!         Vec::new(),
+//!     )
+//!     .await?;
+//!
+//! engine.unload_plugin(&coupon).await?;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! ## Guarded hot reload
+//!
+//! ```no_run
+//! use hot_engine::{
+//!     decide, LoadGate, TrustStore, UpgradeDecision, UpgradePolicy, VersionRange, WasmFileGuard,
+//! };
+//! use std::sync::Arc;
+//!
+//! # fn run() -> hot_engine::Result<()> {
+//! let trust = Arc::new(TrustStore::new());
+//! trust.trust("coupon", 0x0000_abcd_0000_abcd)?;
+//!
+//! let gate = LoadGate::new(WasmFileGuard::new(64 * 1024 * 1024)?)
+//!     .with_trust(Arc::clone(&trust))
+//!     .with_version_range(VersionRange::parse(">=1.0.0, <2.0.0")?);
+//!
+//! if let UpgradeDecision::Apply { .. } = decide(UpgradePolicy::MinorAndPatch, "1.0.0", "1.1.0") {
+//!     let decision = gate.require("coupon", "plugins/coupon-1.1.0.wasm", Some("1.1.0"))?;
+//!     println!("{}", decision.to_text());
+//! }
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! ## Observability
+//!
+//! ```no_run
+//! use hot_engine::{AlertEngine, MetricsExporter};
+//!
+//! # fn run(engine: &hot_engine::HotEngine) -> hot_engine::Result<()> {
+//! let snapshots = engine.stats().snapshots();
+//! let csv = MetricsExporter::new().to_csv(&snapshots);
+//!
+//! let alerts = AlertEngine::default_rules()?
+//!     .evaluate(&snapshots, &engine.breakers().snapshots());
+//!
+//! for alert in &alerts {
+//!     println!("{}", alert.describe());
+//! }
+//! # let _ = csv;
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! ## Error handling
+//!
+//! Every fallible API returns [`Result`] with [`HotEngineError`]. Parameter validation failures
+//! map to `Configuration`, runtime state failures map to `Internal`, and execution failures map
+//! to `Runtime` / `HealthCheck` / `Unload`.
+//!
+//! ## Module documentation
+//!
+//! See `docs/FEATURES.md` in the repository for a full functional reference with API tables,
+//! usage flows and persistence formats.
+//!
+//! ## License
+//!
+//! MIT
 
-use std::path::Path;
 use std::sync::Arc;
-
-use serde_json::{Map, Value, json};
+use std::time::Instant;
 
 use hot_engine_core::{PluginManagerError, PluginRegistry, PluginRegistryError};
 use hot_engine_runtime::ExtismPluginRuntime;
@@ -13,21 +122,72 @@ use hot_engine_runtime::ExtismPluginRuntime;
 // --------------------------------------------------
 
 pub use hot_engine_api::{
-    HealthCheckSpec, HotEngineError, PluginConfig, PluginId, PluginManifest, PluginMode,
-    PluginSpec, Result,
+    CallBudget, HotEngineError, PluginConfig, PluginId, Result, DEFAULT_MAX_CALL_DURATION_MS,
 };
 
-pub use hot_engine_core::{
-    ManifestApplyReport, PluginApplyReport, PluginOutcome, PluginRecord, PluginUpdatePlan,
-    UpdateReason,
+mod audit;
+mod breaker;
+mod budget;
+mod recovery;
+mod recovery_plan;
+mod recovery_run;
+mod diagnostics;
+mod health;
+mod lifecycle;
+mod stats;
+mod guard;
+mod retry;
+mod limiter;
+mod call_request;
+mod audit_query;
+mod quota;
+mod options;
+mod metrics_export;
+mod catalog;
+mod upgrade;
+mod inventory;
+
+pub use audit::{AuditLog, EngineEvent, EngineEventKind, DEFAULT_AUDIT_CAPACITY};
+pub use budget::BudgetStore;
+pub use recovery::{
+    RollbackStack, VersionRecord, DEFAULT_ROLLBACK_DEPTH, MAX_ROLLBACK_DEPTH,
 };
-
-mod protobuf;
-mod protocol;
-
-pub use protobuf::{
-    decode_grpc_frame, decode_request, decode_response, encode_grpc_frame, encode_request,
-    encode_response,
+pub use recovery_plan::{
+    RecoveryEntry, RecoveryPlan, RecoveryPlanner, RecoverySkip,
+};
+pub use recovery_run::{RecoveryFailure, RecoveryReport};
+pub use breaker::{
+    BreakerConfig, BreakerSnapshot, BreakerState, CircuitBreaker, PluginBreakers,
+};
+pub use diagnostics::{DiagnosticsReport, DEFAULT_RECENT_FAILURE_LIMIT};
+pub use health::{
+    EngineHealthReport, HealthEvaluator, HealthThresholds, PluginHealth, PluginHealthReport,
+};
+pub use lifecycle::{LifecycleTracker, PluginLifecycleRecord};
+pub use stats::{CallStatsSnapshot, EngineStats};
+pub use guard::{
+    fingerprint_of, WasmFileGuard, WasmFileInfo, DEFAULT_MAX_WASM_BYTES, WASM_MAGIC,
+    WASM_VERSION_1,
+};
+pub use retry::{
+    RetryPolicy, DEFAULT_BASE_DELAY_MS, DEFAULT_MAX_ATTEMPTS, DEFAULT_MAX_DELAY_MS,
+};
+pub use limiter::{PluginRateLimiters, RateLimit, TokenBucket};
+pub use call_request::{
+    CallLimits, CallRequest, DEFAULT_MAX_INPUT_BYTES, MAX_FUNCTION_NAME_LEN,
+};
+pub use audit_query::AuditQuery;
+pub use quota::{PluginQuota, QuotaSnapshot, QuotaTracker, QuotaUsage};
+pub use options::EngineOptions;
+pub use metrics_export::{escape_csv, MetricsExporter, CSV_HEADER};
+pub use catalog::{
+    parse_version, split_name, CatalogEntry, CatalogReport, CatalogSkip, WasmCatalog,
+};
+pub use upgrade::{
+    classify, decide, UpgradeDecision, UpgradeLevel, UpgradePolicy, UpgradeRejectReason,
+};
+pub use inventory::{
+    validate_plugin_id, InventoryEntry, PluginInventory, INVENTORY_HEADER,
 };
 
 // --------------------------------------------------
@@ -71,7 +231,14 @@ pub use protobuf::{
 /// # }
 /// ```
 pub struct HotEngine {
-    registry: PluginRegistry,
+    pub(crate) registry: PluginRegistry,
+    pub(crate) stats: EngineStats,
+    pub(crate) audit: AuditLog,
+    pub(crate) breakers: PluginBreakers,
+    pub(crate) health: HealthEvaluator,
+    pub(crate) lifecycle: LifecycleTracker,
+    pub(crate) budget: BudgetStore,
+    pub(crate) history: RollbackStack,
 }
 
 impl HotEngine {
@@ -80,15 +247,47 @@ impl HotEngine {
         let runtime = Arc::new(ExtismPluginRuntime::new());
         let registry = PluginRegistry::new(runtime);
 
-        Self { registry }
+        Self {
+            registry,
+            stats: EngineStats::new(),
+            audit: AuditLog::default(),
+            breakers: PluginBreakers::default(),
+            health: HealthEvaluator::default(),
+            lifecycle: LifecycleTracker::new(),
+            budget: BudgetStore::new(),
+            history: RollbackStack::new(),
+        }
     }
 
     /// 注册并加载插件。
     pub async fn load_plugin(&self, plugin_id: PluginId, config: PluginConfig) -> Result<()> {
-        self.registry
-            .load_plugin(plugin_id, config)
+        if let Err(error) = config.validate() {
+            self.audit
+                .record(EngineEventKind::Load, &plugin_id, Some(error.to_string()));
+
+            return Err(error);
+        }
+
+        let result = self
+            .registry
+            .load_plugin(plugin_id.clone(), config.clone())
             .await
-            .map_err(map_registry_error)
+            .map_err(map_registry_error);
+
+        match &result {
+            Ok(_) => {
+                self.lifecycle.on_load(&plugin_id, &config);
+                self.remember_loaded(&plugin_id, &config);
+                self.audit.record(EngineEventKind::Load, &plugin_id, None);
+            }
+            Err(error) => self.audit.record(
+                EngineEventKind::Load,
+                &plugin_id,
+                Some(error.to_string()),
+            ),
+        }
+
+        result
     }
 
     /// 热更新指定插件。
@@ -99,129 +298,64 @@ impl HotEngine {
         health_check_function: impl Into<String>,
         health_check_input: Vec<u8>,
     ) -> Result<()> {
-        self.registry
-            .reload_plugin(plugin_id, config, health_check_function, health_check_input)
-            .await
-            .map_err(map_registry_error)
-    }
+        if let Err(error) = config.validate() {
+            self.audit
+                .record(EngineEventKind::Reload, plugin_id, Some(error.to_string()));
 
-    // --------------------------------------------------
-    // Manifest / Policy
-    // --------------------------------------------------
-
-    /// 应用插件清单。
-    ///
-    /// - `auto` 插件：版本或补丁变化时自动热更新；
-    /// - `one_time` 插件：业务版本变化不会自动升级；
-    /// - `one_time` + `allow_patch_hotfix`：同版本的修复补丁仍会自动热更新。
-    ///
-    /// 单个插件失败不会中断整个清单，失败信息记录在报告中。
-    pub async fn apply_manifest(&self, manifest: &PluginManifest) -> Result<ManifestApplyReport> {
-        self.registry
-            .apply_manifest(manifest)
-            .await
-            .map_err(map_registry_error)
-    }
-
-    /// 解析并应用 JSON 清单，返回 JSON 报告。
-    pub async fn apply_manifest_json(&self, manifest_json: &str) -> Result<String> {
-        let manifest = PluginManifest::from_json(manifest_json)?;
-
-        let report = self.apply_manifest(&manifest).await?;
-
-        Ok(report_to_json(&report).to_string())
-    }
-
-    /// 从文件读取清单并应用。
-    ///
-    /// 清单中的相对 Wasm 路径以清单文件所在目录为基准。
-    pub async fn apply_manifest_file(&self, path: impl AsRef<Path>) -> Result<String> {
-        let path = path.as_ref();
-
-        let json = std::fs::read_to_string(path).map_err(|error| {
-            HotEngineError::Manifest(format!(
-                "failed to read manifest '{}': {error}",
-                path.display()
-            ))
-        })?;
-
-        let mut manifest = PluginManifest::from_json(&json)?;
-
-        if let Some(base) = path.parent() {
-            for spec in &mut manifest.plugins {
-                if !spec.wasm.is_absolute() {
-                    spec.wasm = base.join(&spec.wasm);
-                }
-            }
+            return Err(error);
         }
 
-        let report = self.apply_manifest(&manifest).await?;
-
-        Ok(report_to_json(&report).to_string())
-    }
-
-    /// 首次声明并加载一个插件。
-    ///
-    /// 一次性导入（`one_time`）的插件同样通过该入口加载，
-    /// 之后的业务版本升级必须显式调用 [`Self::upgrade_plugin`]。
-    pub async fn declare_plugin(&self, spec: &PluginSpec) -> Result<()> {
-        self.registry
-            .declare_plugin(spec)
+        let result = self
+            .registry
+            .reload_plugin(
+                plugin_id,
+                config.clone(),
+                health_check_function,
+                health_check_input,
+            )
             .await
-            .map_err(map_registry_error)
-    }
+            .map_err(map_registry_error);
 
-    /// 显式声明一次性导入插件的升级。
-    pub async fn upgrade_plugin(&self, spec: &PluginSpec) -> Result<PluginOutcome> {
-        self.registry
-            .upgrade_plugin(spec)
-            .await
-            .map_err(map_registry_error)
-    }
+        match &result {
+            Ok(_) => {
+                self.lifecycle.on_reload(plugin_id, &config);
+                self.remember_loaded(plugin_id, &config);
+                self.audit.record(EngineEventKind::Reload, plugin_id, None);
+            }
+            Err(error) => self.audit.record(
+                EngineEventKind::Reload,
+                plugin_id,
+                Some(error.to_string()),
+            ),
+        }
 
-    // --------------------------------------------------
-    // Business Routing
-    // --------------------------------------------------
-
-    /// 获取插件业务标识。
-    pub async fn business_of(&self, plugin_id: &PluginId) -> Option<String> {
-        self.registry.business_of(plugin_id).await
-    }
-
-    /// 按业务标识查找插件 ID。
-    pub async fn plugin_for_business(&self, business: &str) -> Option<PluginId> {
-        self.registry.plugin_for_business(business).await
-    }
-
-    /// 按业务标识调用插件。
-    pub async fn call_by_business(
-        &self,
-        business: &str,
-        function: impl Into<String>,
-        input: Vec<u8>,
-    ) -> Result<Vec<u8>> {
-        self.registry
-            .call_by_business(business, function, input)
-            .await
-            .map_err(map_registry_error)
-    }
-
-    /// 插件列表快照（按插件 ID 排序）。
-    pub async fn plugins(&self) -> Vec<(PluginId, PluginRecord)> {
-        self.registry.snapshot().await
-    }
-
-    /// 获取指定插件的版本记录。
-    pub async fn record_of(&self, plugin_id: &PluginId) -> Option<PluginRecord> {
-        self.registry.record_of(plugin_id).await
+        result
     }
 
     /// 卸载指定插件。
     pub async fn unload_plugin(&self, plugin_id: &PluginId) -> Result<()> {
-        self.registry
+        let result = self
+            .registry
             .unload_plugin(plugin_id)
             .await
-            .map_err(map_registry_error)
+            .map_err(map_registry_error);
+
+        match &result {
+            Ok(_) => self.audit.record(EngineEventKind::Unload, plugin_id, None),
+            Err(error) => self.audit.record(
+                EngineEventKind::Unload,
+                plugin_id,
+                Some(error.to_string()),
+            ),
+        }
+
+        if result.is_ok() {
+            self.stats.remove(plugin_id);
+            self.breakers.remove(plugin_id);
+            self.lifecycle.on_unload(plugin_id);
+        }
+
+        result
     }
 
     /// 调用指定插件的函数。
@@ -231,10 +365,46 @@ impl HotEngine {
         function: impl Into<String>,
         input: Vec<u8>,
     ) -> Result<Vec<u8>> {
-        self.registry
-            .call(plugin_id, function, input)
+        let started = Instant::now();
+        let function = function.into();
+
+        if let Err(error) = self.breakers.allow(plugin_id) {
+            self.audit.record(
+                EngineEventKind::CallFailed,
+                plugin_id,
+                Some(format!("{function}: {error}")),
+            );
+
+            return Err(error);
+        }
+
+        let budget = self.budget.resolve(plugin_id);
+
+        let result = self
+            .registry
+            .call_with_budget(plugin_id, function.clone(), input, &budget)
             .await
-            .map_err(map_registry_error)
+            .map_err(map_registry_error);
+
+        match &result {
+            Ok(_) => {
+                self.breakers.record_success(plugin_id);
+                self.stats.record_success(plugin_id, started.elapsed());
+                self.audit.record(EngineEventKind::Call, plugin_id, Some(function));
+            }
+            Err(error) => {
+                self.breakers.record_failure(plugin_id);
+                self.stats
+                    .record_failure(plugin_id, started.elapsed(), error.to_string());
+                self.audit.record(
+                    EngineEventKind::CallFailed,
+                    plugin_id,
+                    Some(format!("{function}: {error}")),
+                );
+            }
+        }
+
+        result
     }
 
     /// 判断插件是否已注册。
@@ -250,6 +420,37 @@ impl HotEngine {
     /// 判断是否没有注册插件。
     pub async fn is_empty(&self) -> bool {
         self.registry.is_empty().await
+    }
+
+    /// 获取调用统计视图。
+    pub fn stats(&self) -> &EngineStats {
+        &self.stats
+    }
+
+    /// 获取操作审计视图。
+    pub fn audit(&self) -> &AuditLog {
+        &self.audit
+    }
+
+    /// 获取熔断器视图。
+    pub fn breakers(&self) -> &PluginBreakers {
+        &self.breakers
+    }
+
+    /// 获取健康评估器视图。
+    pub fn health_evaluator(&self) -> &HealthEvaluator {
+        &self.health
+    }
+
+    /// 生成引擎级健康报告。
+    pub fn health_report(&self) -> EngineHealthReport {
+        self.health
+            .evaluate_engine(&self.stats, &self.breakers, &self.audit)
+    }
+
+    /// 获取插件生命周期视图。
+    pub fn lifecycle(&self) -> &LifecycleTracker {
+        &self.lifecycle
     }
 }
 
@@ -269,16 +470,6 @@ fn map_registry_error(error: PluginRegistryError) -> HotEngineError {
         PluginRegistryError::AlreadyExists(plugin_id) => HotEngineError::AlreadyExists(plugin_id),
 
         PluginRegistryError::NotFound(plugin_id) => HotEngineError::NotFound(plugin_id),
-
-        PluginRegistryError::Configuration(message) => HotEngineError::Configuration(message),
-
-        PluginRegistryError::BusinessNotFound(business) => {
-            HotEngineError::BusinessNotFound(business)
-        }
-
-        PluginRegistryError::BusinessConflict(message) => HotEngineError::BusinessConflict(message),
-
-        PluginRegistryError::BusinessMismatch(message) => HotEngineError::BusinessMismatch(message),
 
         PluginRegistryError::PluginManager(error) => map_plugin_error(error),
     }
@@ -301,77 +492,80 @@ fn map_plugin_error(error: PluginManagerError) -> HotEngineError {
     }
 }
 
-// --------------------------------------------------
-// Report Rendering
-// --------------------------------------------------
+mod alert;
+mod idempotency;
+mod ini;
+mod plugin_locks;
+mod trace;
+mod trust;
+mod window;
 
-/// 将清单报告渲染为 JSON。
-pub(crate) fn report_to_json(report: &ManifestApplyReport) -> Value {
-    let plugins: Vec<Value> = report.entries.iter().map(outcome_to_json).collect();
+pub use alert::{Alert, AlertEngine, AlertRule, AlertSeverity};
+pub use idempotency::{
+    compose_key, IdempotencyCache, DEFAULT_IDEMPOTENCY_CAPACITY, DEFAULT_IDEMPOTENCY_TTL_SECONDS,
+    MAX_IDEMPOTENCY_KEY_LEN,
+};
+pub use ini::{IniDocument, IniSection, DEFAULT_SECTION, MAX_INI_BYTES};
+pub use plugin_locks::PluginLocks;
+pub use trace::{
+    now_epoch_millis, SpanOutcome, SpanRecord, TraceContext, TraceGenerator, TraceId, TraceLog,
+    DEFAULT_TRACE_CAPACITY,
+};
+pub use trust::{TrustRecord, TrustStore, MAX_TRUST_PLUGIN_ID_LEN, TRUST_HEADER};
+pub use window::{
+    PluginWindows, SlidingWindow, WindowSnapshot, WindowedCounter, DEFAULT_MAX_SAMPLES,
+    DEFAULT_WINDOW_SECONDS,
+};
 
-    json!({
-        "ok": report.is_success(),
-        "success": report.is_success(),
-        "loaded": report.loaded,
-        "hot_updated": report.hot_updated,
-        "patch_hotfixed": report.patch_hotfixed,
-        "up_to_date": report.up_to_date,
-        "skipped": report.skipped,
-        "failed": report.failed,
-        "plugins": plugins,
-    })
-}
+mod bloom;
+mod canary;
+mod clock;
+mod env_config;
+mod fsx;
+mod version_set;
 
-/// 将单个插件结果渲染为 JSON。
-pub(crate) fn outcome_to_json(entry: &PluginApplyReport) -> Value {
-    let mut object = Map::new();
+pub use bloom::BloomFilter;
+pub use canary::{
+    CanaryEntry, CanaryPolicy, CanaryRegistry, DEFAULT_CANARY_SALT, MAX_CANARY_PLUGIN_ID_LEN,
+};
+pub use clock::{
+    age_text, duration_text, parse_rfc3339, rfc3339, rfc3339_now, unix_millis, unix_seconds,
+};
+pub use env_config::{EnvConfig, DEFAULT_ENV_PREFIX};
+pub use fsx::{
+    atomic_write, ensure_dir, ensure_parent_dir, exists, file_size, is_dir, read_limited,
+    read_text_limited, remove_if_exists, DEFAULT_MAX_READ_BYTES,
+};
+pub use version_set::{Comparator, Version, VersionConstraint, VersionRange};
 
-    object.insert("plugin".to_string(), json!(entry.plugin_id));
-    object.insert("outcome".to_string(), json!(entry.outcome.code()));
+mod audit_export;
+mod metrics_compare;
+mod pipeline;
 
-    match &entry.outcome {
-        PluginOutcome::HotUpdated {
-            from_version,
-            to_version,
-        }
-        | PluginOutcome::ManuallyUpgraded {
-            from_version,
-            to_version,
-        } => {
-            object.insert("from_version".to_string(), json!(from_version));
-            object.insert("to_version".to_string(), json!(to_version));
-        }
+pub use audit_export::{escape_json, AuditExporter};
+pub use metrics_compare::{MetricDelta, MetricsComparison};
+pub use pipeline::{GateDecision, LoadGate};
 
-        PluginOutcome::PatchHotfixed {
-            from_patch,
-            to_patch,
-        } => {
-            object.insert("from_patch".to_string(), json!(from_patch));
-            object.insert("to_patch".to_string(), json!(to_patch));
-        }
+mod fs_watch;
+mod retry_queue;
+mod text_table;
 
-        PluginOutcome::SkippedManualUpgrade {
-            current_version,
-            target_version,
-        } => {
-            object.insert("current_version".to_string(), json!(current_version));
-            object.insert("target_version".to_string(), json!(target_version));
-        }
+pub use fs_watch::{FileChange, FileStamp, FileWatcher};
+pub use retry_queue::{RetryEntry, RetryQueue, RetryQueueConfig};
+pub use text_table::{TextTable, DEFAULT_COLUMN_WIDTH};
 
-        PluginOutcome::SkippedPatchHotfixDisabled {
-            current_patch,
-            target_patch,
-        } => {
-            object.insert("current_patch".to_string(), json!(current_patch));
-            object.insert("target_patch".to_string(), json!(target_patch));
-        }
+mod redact;
+mod text_util;
 
-        PluginOutcome::Failed { error } => {
-            object.insert("error".to_string(), json!(error));
-        }
+pub use redact::{
+    redact_input, redact_path, redact_secret, RedactionPolicy, DEFAULT_KEEP_PREFIX,
+    DEFAULT_KEEP_SUFFIX, DEFAULT_PREVIEW_CHARS, MASK_TEXT,
+};
+pub use text_util::{
+    bytes_text, duration_ms_text, indent, join_limited, one_line, percent_text, plural,
+    truncate_chars,
+};
 
-        PluginOutcome::Loaded | PluginOutcome::UpToDate => {}
-    }
+mod json_builder;
 
-    Value::Object(object)
-}
+pub use json_builder::{json_array, json_lines, JsonObject, JsonValue};

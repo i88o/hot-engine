@@ -6,6 +6,7 @@ members = [
     "crates/hot-engine-core",
     "crates/hot-engine-runtime",
     "crates/hot-engine-uniffi",
+    "crates/hot-engine-cabi",
 ]
 
 [workspace.package]
@@ -13,5 +14,6 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 
-[workspace.dependencies]
-uniffi = "0.33.0"
+# uniffi-bindgen 编译内存峰值高，低内存环境下降级为 opt0 以避免 OOM。
+[profile.release.package.uniffi_bindgen]
+opt-level = 0

@@ -31,7 +31,7 @@ def main():
     version = get_version(engine)
     print("Current version:", version)
 
-    assert version == "2", "Initial plugin version should be 2"
+    assert version == "v2", "Initial plugin version should be v2"
 
     # 2. 尝试热更新到健康检查失败的 broken.wasm
     print("\nReloading to broken.wasm...")
@@ -58,8 +58,8 @@ def main():
     version = get_version(engine)
     print("Current version:", version)
 
-    assert version == "2", (
-        "Rollback failed: expected 2, got " + version
+    assert version == "v2", (
+        "Rollback failed: expected v2, got " + version
     )
 
     # 4. 再次调用旧版本健康检查
@@ -72,7 +72,7 @@ def main():
     health = result.decode("utf-8")
     print("Health:", health)
 
-    assert health == "ok", (
+    assert health == "healthy", (
         "Old plugin health check failed: " + health
     )
 

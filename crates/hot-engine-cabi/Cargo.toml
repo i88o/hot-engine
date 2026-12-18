@@ -1,0 +1,16 @@
+[package]
+name = "hot-engine-cabi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Hot Engine C ABI fallback channel: stable C interface over the Rust WASM hot-update engine."
+
+[lib]
+name = "hot_engine_cabi"
+# cdylib: 动态库（.so/.dll/.dylib），供 JNA/ctypes dlopen 使用
+# staticlib: 静态库，供需要静态链接的消费端使用
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+hot-engine = { path = "../hot-engine" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }

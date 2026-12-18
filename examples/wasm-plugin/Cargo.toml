@@ -9,13 +9,4 @@ crate-type = ["cdylib"]
 [dependencies]
 extism-pdk = "1.4.1"
 
-[features]
-default = []
-
-# 补丁版本：version=2 / build=v2
-v2 = []
-
-# 损坏版本：health_check 失败
-broken = []
-
 [workspace]

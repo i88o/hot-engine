@@ -1,0 +1,8 @@
+# UniFFI 绑定生成配置
+# Kotlin 绑定包名：与 Kotlin 客户端 UniffiHotEnginePort 引用保持一致
+[bindings.kotlin]
+package_name = "com.hotengine.uniffi.hot_engine_uniffi"
+cdylib_name = "hot_engine_uniffi"
+
+[bindings.python]
+# 自包含 ctypes 模块，模块名固定

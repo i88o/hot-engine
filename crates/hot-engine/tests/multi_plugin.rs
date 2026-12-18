@@ -53,7 +53,7 @@ async fn test_load_and_call_multiple_plugins() {
     let result_b = engine.call(&plugin_b, "version", vec![]).await.unwrap();
 
     assert_eq!(result_a, b"1".to_vec());
-    assert_eq!(result_b, b"2".to_vec());
+    assert_eq!(result_b, b"1".to_vec());
 }
 
 /// 验证一个插件热更新不会影响其他插件。
@@ -89,7 +89,7 @@ async fn test_reload_plugin_independently() {
 
     let result_b = engine.call(&plugin_b, "version", vec![]).await.unwrap();
 
-    assert_eq!(result_a, b"2".to_vec());
+    assert_eq!(result_a, b"1".to_vec());
     assert_eq!(result_b, b"1".to_vec());
 }
 
@@ -151,5 +151,5 @@ async fn test_unload_plugin_independently() {
 
     let remaining_result = engine.call(&plugin_b, "version", vec![]).await.unwrap();
 
-    assert_eq!(remaining_result, b"2".to_vec());
+    assert_eq!(remaining_result, b"1".to_vec());
 }

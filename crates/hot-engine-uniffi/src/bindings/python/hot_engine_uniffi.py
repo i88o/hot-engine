@@ -644,6 +644,32 @@ _UniffiLib.uniffi_hot_engine_uniffi_fn_free_hotengine.argtypes = (
     ctypes.POINTER(_UniffiRustCallStatus),
 )
 _UniffiLib.uniffi_hot_engine_uniffi_fn_free_hotengine.restype = None
+_UniffiLib.uniffi_hot_engine_uniffi_checksum_method_hotengine_unload_plugin.argtypes = (
+)
+_UniffiLib.uniffi_hot_engine_uniffi_checksum_method_hotengine_unload_plugin.restype = ctypes.c_uint16
+_UniffiLib.uniffi_hot_engine_uniffi_checksum_method_hotengine_contains.argtypes = (
+)
+_UniffiLib.uniffi_hot_engine_uniffi_checksum_method_hotengine_contains.restype = ctypes.c_uint16
+_UniffiLib.uniffi_hot_engine_uniffi_checksum_method_hotengine_plugin_count.argtypes = (
+)
+_UniffiLib.uniffi_hot_engine_uniffi_checksum_method_hotengine_plugin_count.restype = ctypes.c_uint16
+_UniffiLib.uniffi_hot_engine_uniffi_fn_method_hotengine_unload_plugin.argtypes = (
+    ctypes.c_uint64,
+    _UniffiRustBuffer,
+    ctypes.POINTER(_UniffiRustCallStatus),
+)
+_UniffiLib.uniffi_hot_engine_uniffi_fn_method_hotengine_unload_plugin.restype = None
+_UniffiLib.uniffi_hot_engine_uniffi_fn_method_hotengine_contains.argtypes = (
+    ctypes.c_uint64,
+    _UniffiRustBuffer,
+    ctypes.POINTER(_UniffiRustCallStatus),
+)
+_UniffiLib.uniffi_hot_engine_uniffi_fn_method_hotengine_contains.restype = ctypes.c_int8
+_UniffiLib.uniffi_hot_engine_uniffi_fn_method_hotengine_plugin_count.argtypes = (
+    ctypes.c_uint64,
+    ctypes.POINTER(_UniffiRustCallStatus),
+)
+_UniffiLib.uniffi_hot_engine_uniffi_fn_method_hotengine_plugin_count.restype = ctypes.c_int32
 
 
 def _uniffi_check_contract_api_version(lib):
@@ -655,13 +681,19 @@ def _uniffi_check_contract_api_version(lib):
         raise InternalError("UniFFI contract version mismatch: try cleaning and rebuilding your project")
 
 def _uniffi_check_api_checksums(lib):
-    if lib.uniffi_hot_engine_uniffi_checksum_method_hotengine_call() != 19749:
+    if lib.uniffi_hot_engine_uniffi_checksum_method_hotengine_call() != 734:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    if lib.uniffi_hot_engine_uniffi_checksum_method_hotengine_load_plugin() != 23872:
+    if lib.uniffi_hot_engine_uniffi_checksum_method_hotengine_load_plugin() != 20606:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    if lib.uniffi_hot_engine_uniffi_checksum_method_hotengine_reload_plugin() != 12087:
+    if lib.uniffi_hot_engine_uniffi_checksum_method_hotengine_reload_plugin() != 55035:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_hot_engine_uniffi_checksum_constructor_hotengine_new() != 16726:
+        raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    if lib.uniffi_hot_engine_uniffi_checksum_method_hotengine_unload_plugin() != 63306:
+        raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    if lib.uniffi_hot_engine_uniffi_checksum_method_hotengine_contains() != 62516:
+        raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    if lib.uniffi_hot_engine_uniffi_checksum_method_hotengine_plugin_count() != 52321:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
 
 
@@ -758,6 +790,70 @@ class FfiError:  # type: ignore
         def __repr__(self):
             return "FfiError.Engine({})".format(str(self))
     _UniffiTempFfiError.Engine = Engine # type: ignore
+    class NotFound(_UniffiTempFfiError):
+
+        def __init__(self, *values):
+            if len(values) != 1:
+                raise TypeError(f"Expected 1 arguments, found {len(values)}")
+            if not isinstance(values[0], str):
+                raise TypeError(f"unexpected type for tuple element 0 - expected 'str', got '{type(values[0])}'")
+            super().__init__(", ".join(map(repr, values)))
+            self._values = values
+
+        def __getitem__(self, index):
+            return self._values[index]
+
+        def __repr__(self):
+            return "FfiError.NotFound({})".format(str(self))
+    _UniffiTempFfiError.NotFound = NotFound # type: ignore
+    class AlreadyExists(_UniffiTempFfiError):
+
+        def __init__(self, *values):
+            if len(values) != 1:
+                raise TypeError(f"Expected 1 arguments, found {len(values)}")
+            if not isinstance(values[0], str):
+                raise TypeError(f"unexpected type for tuple element 0 - expected 'str', got '{type(values[0])}'")
+            super().__init__(", ".join(map(repr, values)))
+            self._values = values
+
+        def __getitem__(self, index):
+            return self._values[index]
+
+        def __repr__(self):
+            return "FfiError.AlreadyExists({})".format(str(self))
+    _UniffiTempFfiError.AlreadyExists = AlreadyExists # type: ignore
+    class HealthCheck(_UniffiTempFfiError):
+
+        def __init__(self, *values):
+            if len(values) != 1:
+                raise TypeError(f"Expected 1 arguments, found {len(values)}")
+            if not isinstance(values[0], str):
+                raise TypeError(f"unexpected type for tuple element 0 - expected 'str', got '{type(values[0])}'")
+            super().__init__(", ".join(map(repr, values)))
+            self._values = values
+
+        def __getitem__(self, index):
+            return self._values[index]
+
+        def __repr__(self):
+            return "FfiError.HealthCheck({})".format(str(self))
+    _UniffiTempFfiError.HealthCheck = HealthCheck # type: ignore
+    class InvalidInput(_UniffiTempFfiError):
+
+        def __init__(self, *values):
+            if len(values) != 1:
+                raise TypeError(f"Expected 1 arguments, found {len(values)}")
+            if not isinstance(values[0], str):
+                raise TypeError(f"unexpected type for tuple element 0 - expected 'str', got '{type(values[0])}'")
+            super().__init__(", ".join(map(repr, values)))
+            self._values = values
+
+        def __getitem__(self, index):
+            return self._values[index]
+
+        def __repr__(self):
+            return "FfiError.InvalidInput({})".format(str(self))
+    _UniffiTempFfiError.InvalidInput = InvalidInput # type: ignore
 
 FfiError = _UniffiTempFfiError # type: ignore
 del _UniffiTempFfiError
@@ -772,6 +868,22 @@ class _UniffiFfiConverterTypeFfiError(_UniffiConverterRustBuffer):
                 _UniffiFfiConverterString.read(buf),
             )
         if variant == 2:
+            return FfiError.NotFound(
+                _UniffiFfiConverterString.read(buf),
+            )
+        if variant == 3:
+            return FfiError.AlreadyExists(
+                _UniffiFfiConverterString.read(buf),
+            )
+        if variant == 4:
+            return FfiError.HealthCheck(
+                _UniffiFfiConverterString.read(buf),
+            )
+        if variant == 5:
+            return FfiError.InvalidInput(
+                _UniffiFfiConverterString.read(buf),
+            )
+        if variant == 6:
             return FfiError.Engine(
                 _UniffiFfiConverterString.read(buf),
             )
@@ -780,6 +892,18 @@ class _UniffiFfiConverterTypeFfiError(_UniffiConverterRustBuffer):
     @staticmethod
     def check_lower(value):
         if isinstance(value, FfiError.RuntimeInitialization):
+            _UniffiFfiConverterString.check_lower(value._values[0])
+            return
+        if isinstance(value, FfiError.NotFound):
+            _UniffiFfiConverterString.check_lower(value._values[0])
+            return
+        if isinstance(value, FfiError.AlreadyExists):
+            _UniffiFfiConverterString.check_lower(value._values[0])
+            return
+        if isinstance(value, FfiError.HealthCheck):
+            _UniffiFfiConverterString.check_lower(value._values[0])
+            return
+        if isinstance(value, FfiError.InvalidInput):
             _UniffiFfiConverterString.check_lower(value._values[0])
             return
         if isinstance(value, FfiError.Engine):
@@ -791,8 +915,20 @@ class _UniffiFfiConverterTypeFfiError(_UniffiConverterRustBuffer):
         if isinstance(value, FfiError.RuntimeInitialization):
             buf.write_i32(1)
             _UniffiFfiConverterString.write(value._values[0], buf)
-        if isinstance(value, FfiError.Engine):
+        if isinstance(value, FfiError.NotFound):
             buf.write_i32(2)
+            _UniffiFfiConverterString.write(value._values[0], buf)
+        if isinstance(value, FfiError.AlreadyExists):
+            buf.write_i32(3)
+            _UniffiFfiConverterString.write(value._values[0], buf)
+        if isinstance(value, FfiError.HealthCheck):
+            buf.write_i32(4)
+            _UniffiFfiConverterString.write(value._values[0], buf)
+        if isinstance(value, FfiError.InvalidInput):
+            buf.write_i32(5)
+            _UniffiFfiConverterString.write(value._values[0], buf)
+        if isinstance(value, FfiError.Engine):
+            buf.write_i32(6)
             _UniffiFfiConverterString.write(value._values[0], buf)
 
 class _UniffiFfiConverterBytes(_UniffiConverterRustBuffer):
@@ -826,6 +962,12 @@ class HotEngineProtocol(typing.Protocol):
     def load_plugin(self, plugin_id: str,wasm_path: str) -> None:
         raise NotImplementedError
     def reload_plugin(self, plugin_id: str,wasm_path: str,health_check_function: str,health_check_input: bytes) -> None:
+        raise NotImplementedError
+    def unload_plugin(self, plugin_id: str) -> None:
+        raise NotImplementedError
+    def contains(self, plugin_id: str) -> bool:
+        raise NotImplementedError
+    def plugin_count(self) -> int:
         raise NotImplementedError
 
 class HotEngine(HotEngineProtocol):
@@ -923,6 +1065,49 @@ class HotEngine(HotEngineProtocol):
         _uniffi_ffi_result = _uniffi_rust_call_with_error(
             _uniffi_error_converter,
             _UniffiLib.uniffi_hot_engine_uniffi_fn_method_hotengine_reload_plugin,
+            *_uniffi_lowered_args,
+        )
+        return _uniffi_lift_return(_uniffi_ffi_result)
+    def unload_plugin(self, plugin_id: str) -> None:
+        
+        _UniffiFfiConverterString.check_lower(plugin_id)
+        _uniffi_lowered_args = (
+            self._uniffi_clone_handle(),
+            _UniffiFfiConverterString.lower(plugin_id),
+        )
+        _uniffi_lift_return = lambda val: None
+        _uniffi_error_converter = _UniffiFfiConverterTypeFfiError
+        _uniffi_ffi_result = _uniffi_rust_call_with_error(
+            _uniffi_error_converter,
+            _UniffiLib.uniffi_hot_engine_uniffi_fn_method_hotengine_unload_plugin,
+            *_uniffi_lowered_args,
+        )
+        return _uniffi_lift_return(_uniffi_ffi_result)
+    def contains(self, plugin_id: str) -> bool:
+        
+        _UniffiFfiConverterString.check_lower(plugin_id)
+        _uniffi_lowered_args = (
+            self._uniffi_clone_handle(),
+            _UniffiFfiConverterString.lower(plugin_id),
+        )
+        _uniffi_lift_return = lambda val: val != 0
+        _uniffi_error_converter = _UniffiFfiConverterTypeFfiError
+        _uniffi_ffi_result = _uniffi_rust_call_with_error(
+            _uniffi_error_converter,
+            _UniffiLib.uniffi_hot_engine_uniffi_fn_method_hotengine_contains,
+            *_uniffi_lowered_args,
+        )
+        return _uniffi_lift_return(_uniffi_ffi_result)
+    def plugin_count(self) -> int:
+        
+        _uniffi_lowered_args = (
+            self._uniffi_clone_handle(),
+        )
+        _uniffi_lift_return = lambda val: val
+        _uniffi_error_converter = _UniffiFfiConverterTypeFfiError
+        _uniffi_ffi_result = _uniffi_rust_call_with_error(
+            _uniffi_error_converter,
+            _UniffiLib.uniffi_hot_engine_uniffi_fn_method_hotengine_plugin_count,
             *_uniffi_lowered_args,
         )
         return _uniffi_lift_return(_uniffi_ffi_result)

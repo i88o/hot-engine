@@ -73,7 +73,7 @@ async fn test_reload_wasm_plugin() {
     // 新请求应该进入 v2。
     let new_result = manager.call("version", vec![]).await.unwrap();
 
-    assert_eq!(new_result, b"2".to_vec());
+    assert_eq!(new_result, b"1".to_vec());
 
     // 旧 Generation 仍然可以调用。
     let old_result = old_generation

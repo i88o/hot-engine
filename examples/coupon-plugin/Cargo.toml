@@ -1,0 +1,20 @@
+[package]
+name = "coupon-plugin"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "示例 Extism 插件：health_check/version/BusinessDescription，用于引擎与消费端集成测试"
+
+# 独立 crate：不加入引擎 workspace（目标是 wasm32-unknown-unknown）。
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+extism-pdk = "1"
+
+[profile.release]
+opt-level = "s"
+strip = true
+lto = true

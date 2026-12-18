@@ -336,7 +336,7 @@ async fn test_reload_and_unload_are_serialized() {
     let unload_registry = registry.clone();
     let unload_plugin_id = plugin_id.clone();
 
-    let mut unload_task =
+    let unload_task =
         tokio::spawn(async move { unload_registry.unload_plugin(&unload_plugin_id).await });
 
     // 给 Unload 一个运行机会。
