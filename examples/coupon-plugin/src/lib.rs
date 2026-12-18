@@ -35,3 +35,17 @@ pub fn BusinessDescription(_input: String) -> FnResult<String> {
 pub fn issue_coupon(_input: String) -> FnResult<String> {
     Ok("{\"coupon\":\"HOT-2026\",\"discount\":10}".into())
 }
+
+
+
+/// 压力测试：用于验证引擎的 duration budget 是否能够中断 WASM 执行。
+#[plugin_fn]
+pub fn slow(_input: String) -> FnResult<String> {
+    let mut value = 0u64;
+
+    for i in 0..100_000_000u64 {
+        value = value.wrapping_add(i);
+    }
+
+    Ok(value.to_string())
+}
